@@ -90,6 +90,7 @@ function _parseExtras(body) {
           firstLiveMs: optCount(c.firstLiveMs),
           firstAnyMs: optCount(c.firstAnyMs),
           duplicates: optCount(c.duplicates) ?? 0,
+          missingRequests: optCount(c.missingRequests),
           gapDays: Array.isArray(c.gapDays) ? c.gapDays.filter(gapDay) : [],
           reasons: Array.isArray(c.reasons)
             ? c.reasons.filter((r) => typeof r === "string").slice(0, 8)

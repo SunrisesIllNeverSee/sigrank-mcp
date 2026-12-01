@@ -92,15 +92,20 @@ export async function handleWatchTokenpull(args, ctx) {
   // watched window to the verified ingest path. Default OFF = preview only. The server
   // dedups identical re-submits (exact snapshot_hash → 422), so re-calling is safe.
   let auth_submit = null;
+  // One evaluation for this window; the transcript cross-check runs only when publishing.
+  const local =
+    args?.submit === true && args?.confirm === true && pulled.source === "otel-cc"
+      ? await pullByPlatform(platform, { ...ctx.opts, source: "transcripts" }).catch(() => null)
+      : undefined;
+  const pub = evaluatePublication(pulled, local, { window: watchWindow });
   if (args?.submit === true && args?.confirm !== true) {
     auth_submit = {
       status: "confirmation_required",
       detail:
         "watch_tokenpull with submit:true publishes to the public board. Ask the user for approval, then call again with confirm: true.",
     };
-  } else if (args?.submit === true && !evaluatePublication(pulled).eligible) {
-    const blockers = evaluatePublication(pulled).reasons;
-    auth_submit = { status: "error", reason: "otel_preview_only", detail: `Collector data is not publication-verified: ${blockers.join("; ")}. Use source: transcripts to publish.`, blockers };
+  } else if (args?.submit === true && !pub.eligible) {
+    auth_submit = { status: "error", reason: "otel_preview_only", detail: `Collector data is not publication-verified (blocked: ${pub.blocked.join(", ") || watchWindow}): ${pub.reasons.join("; ")}. Fix the collector, or use source: transcripts.`, blockers: pub.reasons };
   } else if (args?.submit === true) {
     const id = ctx.opts.identity || ensureIdentity();
     if (id.codename && id.operator_id && id.private_key_pkcs8_b64) {
@@ -130,7 +135,7 @@ export async function handleWatchTokenpull(args, ctx) {
             fetchImpl: ctx.doFetch,
             platform: pulled.platform,
             now: ctx.opts.now,
-            ...measureWindow(win),
+            ...measureWindow(win, local),
           },
         );
         if (auth_submit?.status !== "error")
@@ -154,7 +159,7 @@ export async function handleWatchTokenpull(args, ctx) {
     poll_interval_s: intervalS,
     source: pulled.source,
     source_marker: sourceMarker(pulled),
-    ...(pulled.source === "otel-cc" ? { source_grade: win.grade, ...publicationFields(pulled) } : {}),
+    ...(pulled.source === "otel-cc" ? { source_grade: win.grade, ...publicationFields(pulled, pub) } : {}),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     auth_submit,
     note: "One snapshot per call — re-call at your poll interval to detect changes.",

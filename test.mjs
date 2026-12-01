@@ -2663,18 +2663,39 @@ console.log(
 
     // ── publication rule: coverage + real turns (new-collector fields) ──
     {
+      // Local transcript prompts: 20 in 7d, 80 in 30d, 180 in 90d, 240 all (sessions differ from collector's).
+      const mkPrompts = () => {
+        const out = [];
+        const add = (n, ts, tag) => { for (let i = 0; i < n; i++) out.push({ uuid: `${tag}${i}`, sid: `${tag}${i % 3}`, ts }); };
+        add(20, "2026-06-18T00:00:00Z", "a"); add(60, "2026-06-01T00:00:00Z", "b");
+        add(100, "2026-04-20T00:00:00Z", "c"); add(60, "2025-01-01T00:00:00Z", "d");
+        return out;
+      };
+      // Local messages whose per-window sums equal the collector's OT totals.
+      const bucket = (id, ts, hi, lo) => ({ id, sid: id, ts, input: hi.input - lo.input, output: hi.output - lo.output, cacheCreate: hi.cacheWrite - lo.cacheWrite, cacheRead: hi.cacheRead - lo.cacheRead, file: `p/${id}` });
+      const zero = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+      const localMsgs = () => [
+        bucket("m7", "2026-06-18T00:00:00Z", OT["7d"], zero),
+        bucket("m30", "2026-06-01T00:00:00Z", OT["30d"], OT["7d"]),
+        bucket("m90", "2026-04-20T00:00:00Z", OT["90d"], OT["30d"]),
+        bucket("mall", "2025-01-01T00:00:00Z", OT.all, OT["90d"]),
+      ];
+      const promptAdapter = { ...mockAdapter, async *messages() { yield* localMsgs(); }, async *prompts() { yield* mkPrompts(); } };
+      const bigAdapter = { ...promptAdapter, async *messages() { yield* localMsgs(); yield { id: "huge", sid: "s9", ts: "2026-06-18T00:00:00Z", input: 99999999, output: 1, cacheCreate: 1, cacheRead: 1, file: "p/s9" }; } };
+      // Collector higher than local (history gone from disk): only 7d/30d match.
+      const trimAdapter = { ...promptAdapter, async *messages() { yield* localMsgs().slice(0, 2); } };
       const good = (w) => ({
-        turns: OT[w].requests / 2,
+        turns: OT[w].requests / 2 + 2, // collector within tolerance of local count
         sessions: 5,
         turnsSource: "real",
         provenance: { reported: 900, logged: 10 },
         coverage: { complete: true, windowStartMs: 1, firstLiveMs: 1, firstAnyMs: 1, duplicates: 0, gapDays: [], reasons: [] },
       });
-      const run = (a, o = {}) => callTool("submit_verified", a, { adapter: mockAdapter, otelUrl, identity: enrolledId, now: NOW, apiBase: "http://test.local", ...o });
+      const run = (a, o = {}) => callTool("submit_verified", a, { adapter: promptAdapter, otelUrl, identity: enrolledId, now: NOW, apiBase: "http://test.local", ...o });
       // eligible: parsed fields carried, publishes (mock fetch records the POST)
       extras = good;
       const okPull = await tokenpullOtel({ otelUrl, now: NOW });
-      assert.strictEqual(okPull.result.windows[0].turns, 20);
+      assert.strictEqual(okPull.result.windows[0].turns, 22);
       assert.strictEqual(okPull.result.windows[0].sessions, 5);
       assert.deepStrictEqual(okPull.result.windows[0].provenance, { reported: 900, logged: 10 });
       assert.strictEqual(okPull.result.windows[0].coverage.complete, true);
@@ -2689,9 +2710,9 @@ console.log(
       assert.deepStrictEqual(pub.windows[0].source_meta.provenance, { reported: 900, logged: 10 });
       assert.strictEqual(pub.windows[0].source_meta.coverage.complete, true);
       assert.strictEqual(posts.length, 1, "eligible otel pull publishes");
-      assert.strictEqual(posts[0].raw_telemetry.turns_total, 20, "collector real turns submitted");
-      assert.strictEqual(posts[0].raw_telemetry.sessions_count, 5);
-      assert.ok(!("source" in posts[0]) && !("provenance" in posts[0]) && !("coverage" in posts[0]) && !("metadata" in posts[0]), "signed payload keys unchanged");
+      assert.strictEqual(posts[0].raw_telemetry.turns_total, 20, "submitted turns come from our own transcript count, not the collector (22)");
+      assert.strictEqual(posts[0].raw_telemetry.sessions_count, 3, "sessions from local transcripts");
+      assert.deepStrictEqual(Object.keys(posts[0]).sort(), ["agent", "background_metrics", "codename", "consent_acknowledged", "core_metrics", "device_id", "platform", "privacy_version", "raw_telemetry", "report", "schema_version", "submitted_at", "terms_version", "tier", "window"], "signed payload keys unchanged");
       // client preflight passes for the eligible otel dry-run
       _clearDedupCache();
       const dry = await run({ window: "7d", source: "otel", dry_run: true });
@@ -2699,7 +2720,7 @@ console.log(
       assert.strictEqual(dry.windows[0].status, "dry_run");
       // watch submit goes through the same rule
       _clearDedupCache();
-      const wOk = await callTool("watch_tokenpull", { source: "otel", submit: true, confirm: true }, { adapter: mockAdapter, otelUrl, identity: enrolledId, now: NOW + 9e6, apiBase: "http://test.local", fetchImpl: async () => new Response(JSON.stringify({ status: "received" }), { status: 200, headers: { "content-type": "application/json" } }) });
+      const wOk = await callTool("watch_tokenpull", { source: "otel", submit: true, confirm: true }, { adapter: promptAdapter, otelUrl, identity: enrolledId, now: NOW + 9e6, apiBase: "http://test.local", fetchImpl: async () => new Response(JSON.stringify({ status: "received" }), { status: 200, headers: { "content-type": "application/json" } }) });
       assert.notStrictEqual(wOk.auth_submit.reason, "otel_preview_only");
       assert.strictEqual(wOk.publication_eligible, true);
       // incomplete coverage → refused with the collector's reasons
@@ -2707,10 +2728,10 @@ console.log(
       const inc = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
       assert.strictEqual(inc.reason, "otel_preview_only");
       assert.match(inc.detail, /30d: coverage incomplete \(gap 2026-11-20\)/);
-      const incDry = await run({ window: "7d", source: "otel", dry_run: true });
+      const incDry = await run({ window: "30d", source: "otel", dry_run: true });
       assert.strictEqual(incDry.publication_eligible, false);
       assert.ok(incDry.publication_blockers.some((b) => /coverage incomplete/.test(b)));
-      assert.match(sourceMarker((await tokenpullOtel({ otelUrl, now: NOW })).result), /preview only.*coverage incomplete/);
+      assert.match(sourceMarker((await tokenpullOtel({ otelUrl, now: NOW })).result), /preview only — 7d: coverage/);
       // missing turns (turnsSource none) → refused
       extras = (w) => ({ ...good(w), turns: null, sessions: null, turnsSource: "none" });
       const nt = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
@@ -2732,9 +2753,47 @@ console.log(
       assert.strictEqual(mf.ok, true);
       assert.deepStrictEqual([mf.result.windows[0].turns, mf.result.windows[0].turnsSource, mf.result.windows[0].coverage], [null, null, null]);
       extras = null;
-      // payloadProvenance is off: payload keys are exactly the pre-existing set
-      const { payloadProvenance } = await import("./submit/publication.mjs");
-      assert.strictEqual(payloadProvenance({ source: "otel-cc" }), null);
+      // ── cross-checks against our own transcript count ──
+      const refuse = { fetchImpl: async () => { throw new Error("publication attempted"); } };
+      extras = (w) => ({ ...good(w), turns: good(w).turns + 50 });
+      const dis = await run({ source: "otel", confirm: true }, refuse);
+      assert.match(dis.detail, /collector turns 72 disagree with local transcripts 20/);
+      extras = good;
+      const low = await run({ source: "otel", confirm: true }, { ...refuse, adapter: bigAdapter });
+      assert.match(low.detail, /collector input\/output\/cacheCreate\/cacheRead below transcripts|collector input below transcripts/);
+      // two-way: collector history beyond the transcripts on disk is unverifiable
+      const trimmed = await run({ source: "otel", confirm: true }, { ...refuse, adapter: trimAdapter });
+      assert.match(trimmed.detail, /blocked: 90d, all\)/);
+      assert.match(trimmed.detail, /history beyond the transcripts on disk can't be verified/);
+      const trim7 = await run({ window: "7d", source: "otel", dry_run: true }, { adapter: trimAdapter });
+      assert.strictEqual(trim7.publication_eligible, true, "7d/30d verifiable even when 90d/all are not");
+      // within 2% passes
+      const near = { ...promptAdapter, async *messages() { yield* localMsgs().map((m) => ({ ...m, input: Math.round(m.input * 1.01) })); } };
+      assert.strictEqual((await run({ window: "7d", source: "otel", dry_run: true }, { adapter: near })).publication_eligible, true);
+      const noLocal = await run({ source: "otel", confirm: true }, { ...refuse, adapter: mockAdapter });
+      assert.match(noLocal.detail, /no local transcript turns to cross-check/);
+      // ── coverage must agree with complete:true ──
+      const cov = (patch) => (w) => ({ ...good(w), coverage: { ...good(w).coverage, ...patch } });
+      for (const [patch, re] of [
+        [{ gapDays: ["2026-11-20"] }, /contradicts itself \(gap days 2026-11-20\)/],
+        [{ duplicates: 2 }, /2 duplicates/],
+        [{ missingRequests: 3 }, /3 missing requests/],
+        [{ windowStartMs: 5, firstAnyMs: 9 }, /starts after the window start/],
+      ]) {
+        extras = cov(patch);
+        const r = await run({ window: "7d", source: "otel", confirm: true }, refuse);
+        assert.match(r.detail, re);
+      }
+      extras = cov({ missingRequests: 0 });
+      assert.strictEqual((await run({ window: "7d", source: "otel", dry_run: true })).publication_eligible, true);
+      // ── window selection: only the selected window gates ──
+      extras = (w) => (w === "30d" ? { ...good(w), coverage: { ...good(w).coverage, complete: false, reasons: ["gap"] } } : good(w));
+      _clearDedupCache();
+      const one = await run({ window: "7d", source: "otel", confirm: true }, { fetchImpl: async () => new Response(JSON.stringify({ status: "received" }), { status: 200, headers: { "content-type": "application/json" } }) });
+      assert.strictEqual(one.publication_eligible, true, "7d publishes although 30d is blocked");
+      const all = await run({ source: "otel", confirm: true }, refuse);
+      assert.match(all.detail, /blocked: 30d\)/);
+      extras = null;
       _clearDedupCache();
     }
 
