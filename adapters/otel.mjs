@@ -6,7 +6,10 @@
  *
  *   GET http://127.0.0.1:<port>/api/pillars?window=7d|30d|90d|all
  *   → 200 { source:"otel-cc", window, sinceMs, total:{input,output,cacheRead,cacheWrite,requests},
- *           models:{ <model>: {same fields} } }
+ *           models:{ <model>: {same fields} },
+ *           // optional (newer collectors; absent → null, never an error):
+ *           turns, sessions, turnsSource:"real"|"none", provenance:{reported,logged},
+ *           coverage:{complete,windowStartMs,firstLiveMs,firstAnyMs,duplicates,gapDays,reasons} }
  *
  * `input` is LOGGED API input tokens (the canonical pillar), never typed input.
  * Platform = claude only. Base URL: opts.otelUrl → SIGRANK_OTEL_URL → http://127.0.0.1:4318.
@@ -23,6 +26,7 @@
  */
 
 import { WINDOWS } from "./tokenpull.mjs";
+import { evaluatePublication } from "../submit/publication.mjs";
 
 export const OTEL_DEFAULT_URL = "http://127.0.0.1:4318";
 export const OTEL_PROBE_TIMEOUT_MS = 300;
@@ -62,6 +66,49 @@ export function otelBaseUrl(opts = {}) {
 
 const nonNeg = (v) => Number.isSafeInteger(v) && v >= 0;
 
+const optCount = (v) => (nonNeg(v) ? v : null);
+const gapDay = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+
+/**
+ * Lenient parse of the collector's real-turns / provenance / coverage fields.
+ * Every field is optional (older collectors omit them) and a malformed field
+ * degrades to null rather than failing the pull; publication treats null as
+ * "not verified". Never throws.
+ */
+function _parseExtras(body) {
+  const p = body.provenance;
+  const provenance =
+    p && typeof p === "object" && nonNeg(p.reported) && nonNeg(p.logged)
+      ? { reported: p.reported, logged: p.logged }
+      : null;
+  const c = body.coverage;
+  const coverage =
+    c && typeof c === "object" && typeof c.complete === "boolean"
+      ? {
+          complete: c.complete,
+          windowStartMs: optCount(c.windowStartMs),
+          firstLiveMs: optCount(c.firstLiveMs),
+          firstAnyMs: optCount(c.firstAnyMs),
+          duplicates: optCount(c.duplicates) ?? 0,
+          missingRequests: optCount(c.missingRequests),
+          gapDays: Array.isArray(c.gapDays) ? c.gapDays.filter(gapDay) : [],
+          reasons: Array.isArray(c.reasons)
+            ? c.reasons.filter((r) => typeof r === "string").slice(0, 8)
+            : [],
+        }
+      : null;
+  return {
+    turns: optCount(body.turns),
+    sessions: optCount(body.sessions),
+    turnsSource:
+      body.turnsSource === "real" || body.turnsSource === "none"
+        ? body.turnsSource
+        : null,
+    provenance,
+    coverage,
+  };
+}
+
 /** Validate one /api/pillars body → {pillars, messages} or throw with a reason. */
 function _parseWindow(body, windowKey) {
   if (!body || typeof body !== "object" || Array.isArray(body))
@@ -77,6 +124,7 @@ function _parseWindow(body, windowKey) {
   if (!nonNeg(requests)) throw new Error("bad total.requests");
   return {
     window: windowKey,
+    ..._parseExtras(body),
     pillars: {
       input: Math.round(t.input),
       output: Math.round(t.output),
@@ -155,13 +203,20 @@ export async function tokenpullOtel(opts = {}) {
         files: 0,
         totalMessages: all ? all.messages : 0,
         excludedTooling: [],
-        windows: rows.map(({ window, pillars, messages, sinceMs, grade }) => ({
-          window,
-          pillars,
-          messages,
-          sinceMs,
-          grade,
-        })),
+        windows: rows.map(
+          ({ window, pillars, messages, sinceMs, grade, turns, sessions, turnsSource, provenance, coverage }) => ({
+            window,
+            pillars,
+            messages,
+            sinceMs,
+            grade,
+            turns,
+            sessions,
+            turnsSource,
+            provenance,
+            coverage,
+          }),
+        ),
       },
     };
   } catch (e) {
@@ -202,7 +257,12 @@ export async function pullWithSource(platform, opts = {}, transcriptsPull) {
 /** Human marker for watch/TUI rows. */
 export function sourceMarker(pulled) {
   if (!pulled) return null;
-  if (pulled.source === OTEL_SOURCE_TAG) return "source: otel (live; retained history)";
+  if (pulled.source === OTEL_SOURCE_TAG) {
+    const ev = evaluatePublication(pulled);
+    return ev.eligible
+      ? "source: otel (live; complete coverage, real turns)"
+      : `source: otel (live; preview only — ${ev.reasons[0] || "coverage not verified"})`;
+  }
   if (pulled.source === "transcripts") return "source: transcripts";
   return null;
 }

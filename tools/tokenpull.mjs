@@ -2,6 +2,7 @@
  * tools/tokenpull.mjs — tokenpull tool.
  */
 
+import { publicationFields } from "../submit/publication.mjs";
 import { cascade } from "../analytics/cascade.mjs";
 import { narrate } from "../presentation/narrate.mjs";
 import { ALL_PLATFORMS } from "../adapters/index.mjs";
@@ -95,7 +96,7 @@ export async function handleTokenpull(args, ctx) {
     ...(pulled.ioRatio ? { ioRatio: pulled.ioRatio } : {}),
     generatedAt: pulled.generatedAt,
     ...(pulled.source ? { source: pulled.source } : {}),
-    ...(pulled.source === "otel-cc" ? { publication_eligible: false, source_note: "Retained collector history; messages are API request counts, not real turns/sessions." } : {}),
+    ...publicationFields(pulled),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     files: pulled.files,
     totalMessages: pulled.totalMessages,

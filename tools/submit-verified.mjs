@@ -9,7 +9,14 @@ import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
 import { _computeReportBlock } from "./_report.mjs";
-import { normalizeSource } from "../adapters/otel.mjs";
+import { normalizeSource, OTEL_SOURCE_TAG } from "../adapters/otel.mjs";
+import {
+  evaluatePublication,
+  measureWindow,
+  otelSubmissionMeta,
+  publicationFields,
+  turnsBasis,
+} from "../submit/publication.mjs";
 
 export const TOOL_DEF = {
   name: "submit_verified",
@@ -39,7 +46,7 @@ export const TOOL_DEF = {
         type: "string",
         enum: ["auto", "otel", "transcripts"],
         description:
-          "Default transcripts. auto/otel are available only for a Claude dry-run preview; collector history and real turns/sessions are not publication-verified.",
+          "Default transcripts. auto/otel read the local collector (Claude only) and may publish only when every window reports complete coverage and real turns/sessions; otherwise they are dry-run preview only and the blockers are returned.",
       },
       confirm: {
         type: "boolean",
@@ -74,8 +81,8 @@ export async function handleSubmitVerified(args, ctx) {
   }
   const platform = args?.platform || "claude";
   const source = normalizeSource(args?.source ?? ctx.opts.source);
-  if (source !== "transcripts" && (!args?.dry_run || platform !== "claude")) {
-    return { status: "error", reason: "otel_preview_only", detail: "Collector data is preview-only for Claude; publish with source: transcripts.", windows: [] };
+  if (source !== "transcripts" && platform !== "claude") {
+    return { status: "error", reason: "otel_preview_only", detail: "The collector source is Claude-only; use source: transcripts for other platforms and multi.", windows: [] };
   }
   const pullOpts = { ...ctx.opts, source };
 
@@ -119,7 +126,7 @@ export async function handleSubmitVerified(args, ctx) {
         sum.cacheCreate += w.pillars.cacheCreate || 0;
         sum.cacheRead += w.pillars.cacheRead || 0;
         msgs += w.messages || 0;
-        if (Number.isFinite(w.turns) && Number.isFinite(w.sessions) && w.turns > 0) {
+        if (turnsBasis(w) === "real") {
           turns += w.turns;
           sessions += Math.max(1, w.sessions);
           realN++;
@@ -160,6 +167,23 @@ export async function handleSubmitVerified(args, ctx) {
   }
 
   const pulled = await pullByPlatform(platform, pullOpts);
+  // Collector claims never unlock publishing alone: cross-check against our own
+  // transcript count for the same platform (and use it for turns/sessions).
+  const local =
+    pulled.source === OTEL_SOURCE_TAG
+      ? await pullByPlatform(platform, { ...pullOpts, source: "transcripts" }).catch(() => null)
+      : undefined;
+  const pub = evaluatePublication(pulled, local, { window: args?.window });
+  if (!pub.eligible && !args?.dry_run) {
+    return {
+      status: "error",
+      reason: "otel_preview_only",
+      detail: `Collector data is not publication-verified (blocked: ${pub.blocked.join(", ") || "all"}): ${pub.reasons.join("; ")}. Fix the collector, or publish with source: transcripts.`,
+      blockers: pub.reasons,
+      source: pulled.source,
+      windows: [],
+    };
+  }
   const targets = args?.window
     ? pulled.windows.filter((w) => w.window === args.window)
     : pulled.windows;
@@ -176,10 +200,15 @@ export async function handleSubmitVerified(args, ctx) {
       dryRun: !!args?.dry_run,
       force: !!ctx.opts.force,
       report,
-      turns: w.turns,
-      sessions: w.sessions,
+      ...measureWindow(w, local),
     });
-    out.push({ window: w.window, pillars: w.pillars, ...r });
+    out.push({
+      window: w.window,
+      pillars: w.pillars,
+      turns_source: measureWindow(w, local).turns_source,
+      ...(pulled.source === OTEL_SOURCE_TAG ? { source_meta: otelSubmissionMeta(w) } : {}),
+      ...r,
+    });
   }
   return {
     platform: pulled.platform,
@@ -187,7 +216,7 @@ export async function handleSubmitVerified(args, ctx) {
     operator_id: id.operator_id,
     generatedAt: pulled.generatedAt,
     source: pulled.source,
-    ...(pulled.source === "otel-cc" ? { publication_eligible: false, source_note: "Retained collector history; request counts are not real turns/sessions. Local signed preview only." } : {}),
+    ...publicationFields(pulled, pub),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     windows: out,
   };

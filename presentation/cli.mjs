@@ -35,7 +35,9 @@ import {
   normalizeSource,
   otelBaseUrl,
   OTEL_SOURCE_TAG,
+  sourceMarker,
 } from "../adapters/otel.mjs";
+import { evaluatePublication } from "../submit/publication.mjs";
 import {
   LEADERBOARD_METRIC,
   TOKSCALE_CLIENT_MAP,
@@ -826,7 +828,10 @@ export async function detectActivePulls(platform, opts = {}) {
 
 // Per-platform source marker for the watch grid (claude only can be otel-backed).
 function watchSourceNote(d) {
-  if (d.source === OTEL_SOURCE_TAG) return "  " + green("source: otel (live; retained history)");
+  if (d.source === OTEL_SOURCE_TAG) {
+    const m = sourceMarker(d);
+    return "  " + (evaluatePublication(d).eligible ? green(m) : gold(m));
+  }
   if (d.platform === "claude" && d.source === "transcripts")
     return (
       "  " +
@@ -1598,7 +1603,7 @@ async function showHelp() {
   writeln(`    ${dim("--once")}      print once and exit (board only)`);
   writeln(`    ${dim("--port")}      proxy port (default: 8787)`);
   writeln(
-    `    ${dim("--source")}    transcripts (default) · auto · otel (collector preview only)`,
+    `    ${dim("--source")}    transcripts (default) · auto · otel (collector publishes only with complete coverage + real turns)`,
   );
   writeln();
   writeln(`  ${bold("For AI clients (not typeable)")}`);
@@ -1788,7 +1793,11 @@ async function runSubmit({ platform = "claude", window, source = "transcripts" }
     writeln(
       `  ${dim("pillars from")} ${
         out.source === OTEL_SOURCE_TAG
-          ? green("source: otel (live; retained history)")
+          ? (out.publication_eligible === false ? gold : green)(
+              out.publication_eligible === false
+                ? "source: otel (live; preview only)"
+                : "source: otel (live; complete coverage, real turns)",
+            )
           : dim(
               `source: transcripts${out.otel_fallback ? " (otel unreachable)" : ""}`,
             )
