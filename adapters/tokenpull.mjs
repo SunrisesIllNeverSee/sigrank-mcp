@@ -114,6 +114,39 @@ async function* _walkJsonl(dir, _counter = { n: 0 }) {
 }
 
 /**
+ * typedPrompt — true when a Claude Code transcript record is a REAL user prompt.
+ * Owner definition (2026-12-01): a turn = A+B, one user prompt plus Claude's reply;
+ * the prompt (A) is what we count. Not prompts: tool results (also type "user"),
+ * meta records, compaction summaries, slash-command / local-command / task-notification /
+ * system-reminder wrappers, and any sidechain (subagent) record.
+ * Same rules as sigrank-otel src/backfill.mjs typed() + turnStats().
+ */
+const NON_PROMPT_PREFIXES = [
+  "<command-",
+  "<local-command",
+  "<task-notification",
+  "<system-reminder",
+  "Caveat:",
+];
+export function typedPrompt(rec) {
+  if (!rec || rec.type !== "user" || rec.isSidechain) return false;
+  if (rec.isMeta || rec.isCompactSummary) return false;
+  const c = rec.message?.content;
+  let t;
+  if (typeof c === "string") t = c;
+  else if (Array.isArray(c)) {
+    if (c.some((b) => b?.type === "tool_result")) return false;
+    t = c
+      .filter((b) => b?.type === "text")
+      .map((b) => b.text || "")
+      .join(" ");
+  } else return false;
+  if (!t.trim()) return false;
+  const s = t.trimStart();
+  return !NON_PROMPT_PREFIXES.some((p) => s.startsWith(p));
+}
+
+/**
  * Claude Code adapter. Yields one record per billed assistant message:
  * { id, sid, ts, input, output, cacheCreate, cacheRead, file }. Walks
  * ~/.claude/projects RECURSIVELY (incl. subagents/) and carries sessionId so the
@@ -159,6 +192,46 @@ export const claudeAdapter = {
       }
     }
   },
+  /**
+   * prompts(root) — one { uuid, sid, ts } per real user prompt (see typedPrompt).
+   * Deduped by record uuid across files (resumed/forked sessions copy earlier
+   * records into new transcripts). Subagent transcripts are skipped. Reads
+   * counts only — never message text leaves this function.
+   */
+  async *prompts(root) {
+    const seen = new Set();
+    for await (const path of _walkJsonl(root)) {
+      let text;
+      try {
+        text = await readFile(path, "utf8");
+      } catch {
+        continue;
+      }
+      const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
+      if (EXCLUDE_TOOLING.test(rel)) continue;
+      if (/(^|[/\\])subagents[/\\]/.test(rel)) continue; // subagent transcripts are not prompts
+      for (const line of text.split("\n")) {
+        const s = line.trim();
+        if (!s || !s.includes('"user"')) continue;
+        let ev;
+        try {
+          ev = JSON.parse(s);
+        } catch {
+          continue;
+        }
+        if (!typedPrompt(ev)) continue;
+        if (ev.uuid) {
+          if (seen.has(ev.uuid)) continue;
+          seen.add(ev.uuid);
+        }
+        yield {
+          uuid: ev.uuid || null,
+          sid: ev.sessionId || null,
+          ts: ev.timestamp || ev.ts || null,
+        };
+      }
+    }
+  },
 };
 
 /**
@@ -191,6 +264,12 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
   }
   const msgs = [...seen.values()];
 
+  // Real turns + sessions (owner 2026-12-01: turn = A+B = one user prompt + the reply).
+  // Only adapters that expose prompts() carry them; others keep the message-count proxy.
+  const prompts = [];
+  const hasPrompts = typeof adapter.prompts === "function";
+  if (hasPrompts) for await (const p of adapter.prompts(r)) prompts.push(p);
+
   const windows = WINDOWS.map((w) => {
     const cutoff = w.days === Infinity ? -Infinity : nowMs - w.days * DAY_MS;
     // NULL-TIMESTAMP WINDOW ASYMMETRY: the `all` window returns true unconditionally,
@@ -215,7 +294,17 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
       }),
       { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 },
     );
-    return { window: w.key, pillars, messages: inWin.length };
+    const win = { window: w.key, pillars, messages: inWin.length };
+    if (hasPrompts) {
+      const inP = prompts.filter((p) => {
+        if (w.days === Infinity) return true;
+        const t = p.ts ? Date.parse(p.ts) : NaN;
+        return Number.isFinite(t) && t >= cutoff && t <= nowMs;
+      });
+      win.turns = inP.length;
+      win.sessions = new Set(inP.map((p) => p.sid).filter(Boolean)).size;
+    }
+    return win;
   });
 
   // Auto-detect background tooling we excluded → report it (the MCP "asks" by telling).

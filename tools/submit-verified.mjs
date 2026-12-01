@@ -93,6 +93,11 @@ export async function handleSubmitVerified(args, ctx) {
     for (const wk of winKeys) {
       const sum = { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 };
       let msgs = 0;
+      // Real turns/sessions only when EVERY contributing platform supplied them;
+      // a partial sum would understate, so fall back to the message proxy then.
+      let turns = 0,
+        sessions = 0,
+        realTurns = true;
       for (const d of detected) {
         const w = (d.windows || []).find((x) => x.window === wk);
         if (!w) continue;
@@ -101,6 +106,10 @@ export async function handleSubmitVerified(args, ctx) {
         sum.cacheCreate += w.pillars.cacheCreate || 0;
         sum.cacheRead += w.pillars.cacheRead || 0;
         msgs += w.messages || 0;
+        if (Number.isFinite(w.turns) && Number.isFinite(w.sessions)) {
+          turns += w.turns;
+          sessions += w.sessions;
+        } else realTurns = false;
       }
       if (sum.input + sum.output + sum.cacheCreate + sum.cacheRead <= 0)
         continue; // skip empty window
@@ -113,6 +122,7 @@ export async function handleSubmitVerified(args, ctx) {
         dryRun: !!args?.dry_run,
         force: !!ctx.opts.force,
         report,
+        ...(realTurns ? { turns, sessions } : {}),
       });
       out.push({ window: wk, pillars: sum, ...r });
     }
@@ -142,6 +152,8 @@ export async function handleSubmitVerified(args, ctx) {
       dryRun: !!args?.dry_run,
       force: !!ctx.opts.force,
       report,
+      turns: w.turns,
+      sessions: w.sessions,
     });
     out.push({ window: w.window, pillars: w.pillars, ...r });
   }
