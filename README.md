@@ -36,6 +36,16 @@ npx sigrank board --window 7d --once
 
 The dashboard includes Dashboard, Trends, Compare, Board, Watch, and Connect tabs. Use `1`–`6` or the arrow keys to switch, `R` to refresh, and `Q` to quit.
 
+### Inspect live collector measurements
+
+```bash
+sigrank watch --platform claude --source otel  # require local collector
+sigrank watch --platform claude --source auto  # collector, else transcripts
+sigrank submit --source otel --dry-run         # signed local preview only
+```
+
+The Claude collector exposes `/api/pillars` on `http://127.0.0.1:4318` (`SIGRANK_OTEL_URL` may select another loopback HTTP(S) origin). All four windows must validate or the entire `auto` pull falls back to transcripts. Explicit `otel` allows a longer bounded read for a cold collector. Collector windows show observed retained data, not guaranteed complete lifetime coverage; API requests are not real turns or sessions. Normal CLI/MCP reads default to transcripts. The TUI Watch tab may show collector data and labels it separately; its Dashboard and submit preview remain transcript-based. Non-Claude platforms retain their existing readers. Collector-backed publishing and combined OTEL totals are not enabled: the current signed submission contract cannot establish collector coverage or real turns/sessions. `--submit` requires `--source transcripts` (the default), and MCP publishing still requires explicit confirmation. No source field is added to the signed payload.
+
 ### Publish your own snapshot
 
 1. Sign in at [signalaf.com](https://signalaf.com) and create a connect code in Settings.
