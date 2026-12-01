@@ -312,6 +312,7 @@ export const SUBMIT_OUTPUT = {
         "Pillar source for signed payload or preview: otel-cc or transcripts",
     },
     publication_eligible: { type: "boolean" },
+    publication_blockers: { type: "array", items: { type: "string" } },
     source_note: { type: "string" },
     otel_fallback: { type: "string" },
   },
@@ -353,7 +354,7 @@ export const TOKENPULL_OUTPUT = {
     source_note: { type: "string" },
     source_marker: {
       type: ["string", "null"],
-      description: "Human marker, e.g. 'source: otel (live; retained history)'",
+      description: "Human marker, e.g. 'source: otel (live; complete coverage, real turns)'",
     },
     otel_fallback: {
       type: "string",

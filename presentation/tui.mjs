@@ -15,7 +15,8 @@
 import { callTool, DEFAULT_API_BASE, pullActivePlatforms } from "../tools.mjs";
 import { ALL_PLATFORMS } from "../adapters.mjs";
 import { cascade, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mjs";
-import { freshVerifierPillars, pullWithSource, OTEL_SOURCE_TAG } from "../tokenpull.mjs";
+import { freshVerifierPillars, pullWithSource, OTEL_SOURCE_TAG, sourceMarker } from "../tokenpull.mjs";
+import { evaluatePublication } from "../submit/publication.mjs";
 import { isSignedIn, isCodeChar } from "../connect.mjs";
 import { loadIdentity, clearIdentity } from "../keystore.mjs";
 import { execFile } from "child_process";
@@ -2728,7 +2729,7 @@ function renderWatchData(data) {
     emit();
     const srcNote =
       d.source === OTEL_SOURCE_TAG
-        ? "  " + green("source: otel (live; retained history)")
+        ? "  " + (evaluatePublication(d).eligible ? green : gold)(sourceMarker(d))
         : d.platform === "claude"
           ? "  " + dim(d.otelFallback ? "source: transcripts (collector fallback)" : "source: transcripts")
           : "";

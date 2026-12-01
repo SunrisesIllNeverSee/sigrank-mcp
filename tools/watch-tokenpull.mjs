@@ -9,6 +9,7 @@ import { ensureIdentity } from "../identity/keystore.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
 import { TOKENPULL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { normalizeSource, sourceMarker } from "../adapters/otel.mjs";
+import { evaluatePublication, measureWindow, publicationFields } from "../submit/publication.mjs";
 import {
   pullByPlatform,
   WATCH_SUBMIT_COOLDOWN_MS,
@@ -47,7 +48,7 @@ export const TOOL_DEF = {
         type: "string",
         enum: ["auto", "otel", "transcripts"],
         description:
-          "Default transcripts. auto = collector if reachable, else transcripts; otel = collector required. Collector sources are preview-only; publishing requires transcripts.",
+          "Default transcripts. auto = collector if reachable, else transcripts; otel = collector required. Collector sources publish only when coverage is complete and turns are real; otherwise preview-only.",
       },
       submit: {
         type: "boolean",
@@ -97,8 +98,9 @@ export async function handleWatchTokenpull(args, ctx) {
       detail:
         "watch_tokenpull with submit:true publishes to the public board. Ask the user for approval, then call again with confirm: true.",
     };
-  } else if (args?.submit === true && source !== "transcripts") {
-    auth_submit = { status: "error", reason: "otel_preview_only", detail: "Collector data is preview-only; use source: transcripts to publish." };
+  } else if (args?.submit === true && !evaluatePublication(pulled).eligible) {
+    const blockers = evaluatePublication(pulled).reasons;
+    auth_submit = { status: "error", reason: "otel_preview_only", detail: `Collector data is not publication-verified: ${blockers.join("; ")}. Use source: transcripts to publish.`, blockers };
   } else if (args?.submit === true) {
     const id = ctx.opts.identity || ensureIdentity();
     if (id.codename && id.operator_id && id.private_key_pkcs8_b64) {
@@ -128,8 +130,7 @@ export async function handleWatchTokenpull(args, ctx) {
             fetchImpl: ctx.doFetch,
             platform: pulled.platform,
             now: ctx.opts.now,
-            turns: win.turns,
-            sessions: win.sessions,
+            ...measureWindow(win),
           },
         );
         if (auth_submit?.status !== "error")
@@ -153,7 +154,7 @@ export async function handleWatchTokenpull(args, ctx) {
     poll_interval_s: intervalS,
     source: pulled.source,
     source_marker: sourceMarker(pulled),
-    ...(pulled.source === "otel-cc" ? { publication_eligible: false, source_grade: win.grade, source_note: "Retained collector history; messages are API request counts, not real turns/sessions." } : {}),
+    ...(pulled.source === "otel-cc" ? { source_grade: win.grade, ...publicationFields(pulled) } : {}),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     auth_submit,
     note: "One snapshot per call — re-call at your poll interval to detect changes.",

@@ -13,6 +13,7 @@
 
 import { snapshotHash, signPayload } from "../identity/sign.mjs";
 import { preflight } from "./preflight.mjs";
+import { payloadProvenance } from "./publication.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { validateApiBase } from "../tools/_helpers.mjs";
 import {
@@ -187,6 +188,8 @@ export function buildPayload(
   if (opts.report && typeof opts.report === "object") {
     payload.report = opts.report;
   }
+  const prov = payloadProvenance(opts.sourceMeta);
+  if (prov) payload.provenance = prov;
   payload.agent.snapshot_hash = snapshotHash(payload);
   return payload;
 }

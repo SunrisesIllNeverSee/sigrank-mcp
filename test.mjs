@@ -2518,6 +2518,7 @@ console.log(
     all: { input: 12000, output: 240000, cacheRead: 10800000, cacheWrite: 600000, requests: 480 },
   };
   let mode = "ok";
+  let extras = null; // (window) => new-collector fields merged into the body
   const hits = [];
   const srv = createServer((req, res) => {
     const u = new URL(req.url, "http://x");
@@ -2549,6 +2550,7 @@ console.log(
         total: OT[w],
         models: { "claude-opus-5-5": OT[w] },
         grade: "logged",
+        ...(extras ? extras(w) : {}),
       }),
     );
   });
@@ -2582,7 +2584,7 @@ console.log(
     // watch_tokenpull (auto, reachable) — otel pillars + visible marker; mock adapter NOT used
     const wOtel = await callTool("watch_tokenpull", { window: "7d", source: "auto" }, { adapter: mockAdapter, otelUrl, now: NOW });
     assert.strictEqual(wOtel.source, "otel-cc", "otel: watch_tokenpull auto → otel-cc");
-    assert.strictEqual(wOtel.source_marker, "source: otel (live; retained history)", "otel: watch marker");
+    assert.match(wOtel.source_marker, /^source: otel \(live; preview only — 7d: collector reported no coverage/, "otel: watch marker shows the reason");
     assert.strictEqual(wOtel.pillars.output, 20000, "otel: watch uses collector pillars");
     assert.strictEqual(wOtel.cascade.yield, cascade(o7.pillars).yield, "otel: cascade math unchanged on otel pillars");
 
@@ -2658,6 +2660,83 @@ console.log(
     // non-claude platforms are never otel-backed
     const cx = await pullWithSource("codex", { source: "otel", otelUrl }, async () => ({ platform: "codex", windows: [] }));
     assert.strictEqual(cx.source, undefined, "otel: codex reader and source metadata remain unchanged");
+
+    // ── publication rule: coverage + real turns (new-collector fields) ──
+    {
+      const good = (w) => ({
+        turns: OT[w].requests / 2,
+        sessions: 5,
+        turnsSource: "real",
+        provenance: { reported: 900, logged: 10 },
+        coverage: { complete: true, windowStartMs: 1, firstLiveMs: 1, firstAnyMs: 1, duplicates: 0, gapDays: [], reasons: [] },
+      });
+      const run = (a, o = {}) => callTool("submit_verified", a, { adapter: mockAdapter, otelUrl, identity: enrolledId, now: NOW, apiBase: "http://test.local", ...o });
+      // eligible: parsed fields carried, publishes (mock fetch records the POST)
+      extras = good;
+      const okPull = await tokenpullOtel({ otelUrl, now: NOW });
+      assert.strictEqual(okPull.result.windows[0].turns, 20);
+      assert.strictEqual(okPull.result.windows[0].sessions, 5);
+      assert.deepStrictEqual(okPull.result.windows[0].provenance, { reported: 900, logged: 10 });
+      assert.strictEqual(okPull.result.windows[0].coverage.complete, true);
+      const { sourceMarker } = await import("./adapters/otel.mjs");
+      assert.doesNotMatch(sourceMarker(okPull.result), /retained history|preview/);
+      _clearDedupCache();
+      let posts = [];
+      const pub = await run({ window: "7d", source: "otel", confirm: true }, { fetchImpl: async (u, init) => { posts.push(JSON.parse(init.body)); return new Response(JSON.stringify({ status: "received", verification_tier: "verified" }), { status: 200, headers: { "content-type": "application/json" } }); } });
+      assert.strictEqual(pub.publication_eligible, true);
+      assert.strictEqual(pub.windows[0].turns_source, "real");
+      assert.strictEqual(pub.windows[0].source_meta.source, "otel-cc");
+      assert.deepStrictEqual(pub.windows[0].source_meta.provenance, { reported: 900, logged: 10 });
+      assert.strictEqual(pub.windows[0].source_meta.coverage.complete, true);
+      assert.strictEqual(posts.length, 1, "eligible otel pull publishes");
+      assert.strictEqual(posts[0].raw_telemetry.turns_total, 20, "collector real turns submitted");
+      assert.strictEqual(posts[0].raw_telemetry.sessions_count, 5);
+      assert.ok(!("source" in posts[0]) && !("provenance" in posts[0]) && !("coverage" in posts[0]) && !("metadata" in posts[0]), "signed payload keys unchanged");
+      // client preflight passes for the eligible otel dry-run
+      _clearDedupCache();
+      const dry = await run({ window: "7d", source: "otel", dry_run: true });
+      assert.ok(!dry.windows[0].preflight || dry.windows[0].preflight.pass !== false, "preflight passes for eligible otel pull");
+      assert.strictEqual(dry.windows[0].status, "dry_run");
+      // watch submit goes through the same rule
+      _clearDedupCache();
+      const wOk = await callTool("watch_tokenpull", { source: "otel", submit: true, confirm: true }, { adapter: mockAdapter, otelUrl, identity: enrolledId, now: NOW + 9e6, apiBase: "http://test.local", fetchImpl: async () => new Response(JSON.stringify({ status: "received" }), { status: 200, headers: { "content-type": "application/json" } }) });
+      assert.notStrictEqual(wOk.auth_submit.reason, "otel_preview_only");
+      assert.strictEqual(wOk.publication_eligible, true);
+      // incomplete coverage → refused with the collector's reasons
+      extras = (w) => ({ ...good(w), coverage: { ...good(w).coverage, complete: w !== "30d", reasons: ["gap 2026-11-20"], gapDays: ["2026-11-20"] } });
+      const inc = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
+      assert.strictEqual(inc.reason, "otel_preview_only");
+      assert.match(inc.detail, /30d: coverage incomplete \(gap 2026-11-20\)/);
+      const incDry = await run({ window: "7d", source: "otel", dry_run: true });
+      assert.strictEqual(incDry.publication_eligible, false);
+      assert.ok(incDry.publication_blockers.some((b) => /coverage incomplete/.test(b)));
+      assert.match(sourceMarker((await tokenpullOtel({ otelUrl, now: NOW })).result), /preview only.*coverage incomplete/);
+      // missing turns (turnsSource none) → refused
+      extras = (w) => ({ ...good(w), turns: null, sessions: null, turnsSource: "none" });
+      const nt = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
+      assert.match(nt.detail, /no real turns\/sessions/);
+      // tokens > 0 but turns = 0 → refused
+      extras = (w) => ({ ...good(w), turns: 0 });
+      const z = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
+      assert.match(z.detail, /turns = 0/);
+      // old collector without fields → null fields, refused, specific reason
+      extras = null;
+      const old = await tokenpullOtel({ otelUrl, now: NOW });
+      assert.strictEqual(old.result.windows[0].turns, null);
+      assert.strictEqual(old.result.windows[0].coverage, null);
+      const oldPub = await run({ source: "otel", confirm: true }, { fetchImpl: async () => { throw new Error("publication attempted"); } });
+      assert.match(oldPub.detail, /no coverage \(older collector/);
+      // malformed new fields degrade to null, never fail the pull
+      extras = () => ({ turns: "x", sessions: -1, turnsSource: "weird", provenance: 5, coverage: { complete: "yes" } });
+      const mf = await tokenpullOtel({ otelUrl, now: NOW });
+      assert.strictEqual(mf.ok, true);
+      assert.deepStrictEqual([mf.result.windows[0].turns, mf.result.windows[0].turnsSource, mf.result.windows[0].coverage], [null, null, null]);
+      extras = null;
+      // payloadProvenance is off: payload keys are exactly the pre-existing set
+      const { payloadProvenance } = await import("./submit/publication.mjs");
+      assert.strictEqual(payloadProvenance({ source: "otel-cc" }), null);
+      _clearDedupCache();
+    }
 
     // submit_verified (dry run, mocked fetch — nothing leaves the machine) signs otel pillars;
     // payload schema unchanged (no new fields), source reported on the tool result only.
