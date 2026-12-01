@@ -127,6 +127,7 @@ const NON_PROMPT_PREFIXES = [
   "<task-notification",
   "<system-reminder",
   "Caveat:",
+  "[Request interrupted by user", // Claude Code's synthetic interrupt record, not something the operator typed
 ];
 export function typedPrompt(rec) {
   if (!rec || rec.type !== "user" || rec.isSidechain) return false;
@@ -196,15 +197,19 @@ export const claudeAdapter = {
    * prompts(root) — one { uuid, sid, ts } per real user prompt (see typedPrompt).
    * Deduped by record uuid across files (resumed/forked sessions copy earlier
    * records into new transcripts). Subagent transcripts are skipped. Reads
-   * counts only — never message text leaves this function.
+   * counts only — never message text leaves this function. Unreadable files are
+   * counted in stats.unreadable (optional). It re-reads the transcripts rather than
+   * sharing messages()'s pass: messages() is the cross-adapter contract and
+   * changing what it yields would touch every adapter.
    */
-  async *prompts(root) {
+  async *prompts(root, stats) {
     const seen = new Set();
     for await (const path of _walkJsonl(root)) {
       let text;
       try {
         text = await readFile(path, "utf8");
       } catch {
+        if (stats) stats.unreadable = (stats.unreadable || 0) + 1; // counted, surfaced by tokenpull()
         continue;
       }
       const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
@@ -268,7 +273,9 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
   // Only adapters that expose prompts() carry them; others keep the message-count proxy.
   const prompts = [];
   const hasPrompts = typeof adapter.prompts === "function";
-  if (hasPrompts) for await (const p of adapter.prompts(r)) prompts.push(p);
+  const promptStats = { unreadable: 0 };
+  if (hasPrompts)
+    for await (const p of adapter.prompts(r, promptStats)) prompts.push(p);
 
   const windows = WINDOWS.map((w) => {
     const cutoff = w.days === Infinity ? -Infinity : nowMs - w.days * DAY_MS;
@@ -324,6 +331,7 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
     generatedAt: new Date(nowMs).toISOString(),
     files: files.size,
     totalMessages: msgs.length,
+    ...(hasPrompts ? { promptFilesUnreadable: promptStats.unreadable } : {}),
     excludedTooling,
     windows,
   };

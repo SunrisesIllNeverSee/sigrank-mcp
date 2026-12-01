@@ -113,3 +113,48 @@ test("buildPayload: sessions never exceed turns", () => {
   const p = buildPayload("30d", pillars, 800, ident, "claude", { now: NOW, turns: 3, sessions: 9 });
   assert.ok(p.raw_telemetry.sessions_count <= p.raw_telemetry.turns_total);
 });
+
+// ── review round: interrupts, image-only, turns=0 fallback, plausibility ─────
+import { preflight } from "../submit/preflight.mjs";
+
+test("typedPrompt: '[Request interrupted by user' records are not prompts", () => {
+  assert.equal(typedPrompt(user("[Request interrupted by user]")), false);
+  assert.equal(typedPrompt(user("[Request interrupted by user for tool use]")), false);
+  assert.equal(typedPrompt(user([{ type: "text", text: "[Request interrupted by user]" }])), false);
+});
+test("typedPrompt: image-only prompts (no text) are not counted, same as sigrank-otel typed()", () => {
+  assert.equal(typedPrompt(user([{ type: "image", source: {} }])), false);
+  assert.equal(typedPrompt(user([{ type: "image", source: {} }, { type: "text", text: "what is this" }])), true);
+});
+
+test("buildPayload: turns=0 with tokens>0 is no real data, falls back to proxy (not a forced 1 turn)", () => {
+  const p = buildPayload("30d", pillars, 800, ident, "claude", { now: NOW, turns: 0, sessions: 0 });
+  assert.equal(p.raw_telemetry.turns_total, 800);
+  assert.equal(p.raw_telemetry.sessions_count, 100);
+});
+test("buildPayload: turns>0 with sessions 0 (prompts without session ids) gets 1 session", () => {
+  const p = buildPayload("30d", pillars, 800, ident, "claude", { now: NOW, turns: 40, sessions: 0 });
+  assert.equal(p.raw_telemetry.turns_total, 40);
+  assert.equal(p.raw_telemetry.sessions_count, 1);
+});
+
+test("preflight: realistic real-turn ratio (90 turns / 800 msgs / ~5M output) passes the plausibility gate", () => {
+  const big = { input: 400_000, output: 5_000_000, cacheCreate: 20_000_000, cacheRead: 300_000_000 };
+  const p = buildPayload("30d", big, 800, ident, "claude", { now: NOW, turns: 90, sessions: 12 });
+  const pre = preflight(p);
+  assert.deepEqual(pre.issues, []);
+  assert.equal(pre.pass, true);
+});
+test("preflight: this machine's measured 7d/30d/all (turns, sessions, messages) pass", () => {
+  const rows = [
+    ["7d", 309, 46, 7588],
+    ["30d", 1787, 199, 28998],
+    ["all", 3194, 344, 59674],
+  ];
+  for (const [w, turns, sessions, msgs] of rows) {
+    const out = msgs * 700; // ~700 output tokens per billed message
+    const pl = { input: msgs * 50, output: out, cacheCreate: out * 4, cacheRead: out * 60 };
+    const p = buildPayload(w, pl, msgs, ident, "claude", { now: NOW, turns, sessions });
+    assert.deepEqual(preflight(p).issues, [], w);
+  }
+});

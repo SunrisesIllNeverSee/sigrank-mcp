@@ -3,11 +3,12 @@
 // operator_id + private key). The server re-derives the ranked Υ from the 4 raw pillars,
 // so the core/background metrics here are schema-valid, plausibility-clean DISPLAY inputs.
 //
-// raw_telemetry turns/sessions are REAL (opts.turns / opts.sessions, from tokenpull's
-// Claude prompt reader) when supplied; active_minutes stays a conservative PROXY.
-// Without them (non-Claude readers) turns/sessions fall back to message-count PROXIES:
-// tokenpull then yields the 4 pillars + a message count, not session structure. They are chosen to pass the
-// plausibility gate WITHOUT flagging (a flag downgrades verified→flagged → not ranked).
+// raw_telemetry turns/sessions are REAL when the reader supplies them (opts.turns /
+// opts.sessions from tokenpull's Claude prompt reader; turn = one user prompt + the reply).
+// Otherwise (non-Claude readers, or a window with tokens but no countable prompts) they
+// fall back to message-count PROXIES (turns = messages, sessions = messages/8).
+// active_minutes_est is always a PROXY. Proxies are chosen to pass the plausibility gate
+// WITHOUT flagging (a flag downgrades verified→flagged → not ranked).
 // TODO(tokenpull): emit real active_minutes per window, and prompts() for non-Claude readers.
 
 import { snapshotHash, signPayload } from "../identity/sign.mjs";
@@ -93,8 +94,12 @@ export function buildPayload(
   // Real turns/sessions (turn = A+B = one user prompt + Claude's reply; canon B.01
   // "a turn = one exchange") when the reader supplied them. Otherwise fall back to the
   // legacy message-count proxy (readers with no prompt data, e.g. non-Claude adapters).
+  // turns<=0 with tokens>0 (prompts lacking timestamps, subagent-only windows) is
+  // "no real data", not "one turn": use the proxy instead of forcing 1 turn.
   const hasReal =
-    Number.isFinite(opts.turns) && Number.isFinite(opts.sessions);
+    Number.isFinite(opts.turns) &&
+    Number.isFinite(opts.sessions) &&
+    (tokensTotal === 0 || opts.turns > 0);
   const turnsTotal = hasReal
     ? Math.max(output > 0 ? 1 : 0, Math.round(opts.turns))
     : Math.max(output > 0 ? 1 : 0, msgs);
