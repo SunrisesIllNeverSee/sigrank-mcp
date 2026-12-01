@@ -121,8 +121,8 @@ Or do it inside the TUI on the **Connect** tab (`6`), then press `[S]` to submit
 | `rank_windows`                        | `{platform?, window?}`                                                           | Multi-window cascade from local logs                                                                                                                                       |
 | `get_sigrank_standard_record`         | `{input, output, cache_write?, cache_read?}`                                     | Builds the portable `sigrank/0.1-draft` compatibility record (legacy alias under TTEOP authority) — canonical cascade, computed locally                                   |
 | `discover_peers`                      | `{codename?}`                                                                    | Find mentors, peers, and complementary operators on the leaderboard                                                                                                        |
-| `watch_tokenpull`                     | `{platform?, interval_s?}`                                                       | One cascade snapshot per call (interval_s advisory)                                                                                                                        |
-| `submit_verified`                     | `{window?, platform?, dry_run?}`                                                 | THE ranked path: builds + ed25519-signs Schema 1.0 snapshots and POSTs them. `platform:'multi'` sums all active platforms. `dry_run:true` returns the exact payload unsent |
+| `watch_tokenpull`                     | `{platform?, interval_s?, window?, source?, submit?, confirm?}`                                                       | One cascade snapshot per call (interval_s advisory)                                                                                                                        |
+| `submit_verified`                     | `{window?, platform?, dry_run?, source?, confirm?}`                                                 | THE ranked path: builds + ed25519-signs Schema 1.0 snapshots and POSTs them. `platform:'multi'` sums all active platforms. `dry_run:true` returns the exact payload unsent |
 | `enroll`                              | `{code, device_label?}`                                                          | Bind this device with a connect code from signalaf.com → Settings                                                                                                          |
 | `diagnose_cascade`                    | `{text?}`                                                                        | Diagnoses where your token cascade is leaking efficiency — ranked findings with severity + estimated Υ impact                                                              |
 | `simulate_change`                     | `{text?, changes}`                                                               | Prescriptive "what if" — test proposed pillar changes and see the exact Υ delta + class change before committing                                                           |
@@ -217,6 +217,12 @@ All adapters are token-only (no message content, no cost fields, no credentials)
 `estimated=true` means one or more pillars are derived, not native. The server re-scores all submitted pillars authoritatively; local preview Υ is indicative only.
 
 ---
+
+## Local collector source (Claude only)
+
+`watch --source otel` and `watch_tokenpull` with `source: "otel"` require the local collector. `auto` probes it, but falls back to transcripts for the entire pull if any window fails. Explicit `otel` uses a bounded 20-second first-window and 30-second subsequent-window timeout; `auto` retains the short probe. `transcripts` is the default for CLI/MCP; the TUI Watch tab uses automatic collector detection for inspection. `SIGRANK_OTEL_URL` accepts a loopback HTTP(S) origin only; redirects are rejected. Collector windows cover retained measurements and may include backfilled data. `source_grade` describes the collector's provenance grade when supplied; API request counts are not real turns/sessions.
+
+Collector-backed `submit_verified` (or `submit --source otel --dry-run`) is a signed local preview only. The ordinary publication paths require `source: "transcripts"`; combined OTEL submissions are rejected. No changes to canonical signed payload fields, scoring, or confirmation requirements. The TUI submit preview remains transcript-based. Collector-backed publishing requires a separately verified coverage and turn/session contract.
 
 ## Privacy
 

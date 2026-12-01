@@ -9,6 +9,7 @@ import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
 import { _computeReportBlock } from "./_report.mjs";
+import { normalizeSource } from "../adapters/otel.mjs";
 
 export const TOOL_DEF = {
   name: "submit_verified",
@@ -33,6 +34,12 @@ export const TOOL_DEF = {
         enum: [...ALL_PLATFORMS, "multi"],
         description:
           "source platform (default: claude). 'multi' = combined cascade summed across all locally-detected platforms (needs 2+ active); empty windows are skipped.",
+      },
+      source: {
+        type: "string",
+        enum: ["auto", "otel", "transcripts"],
+        description:
+          "Default transcripts. auto/otel are available only for a Claude dry-run preview; collector history and real turns/sessions are not publication-verified.",
       },
       confirm: {
         type: "boolean",
@@ -66,6 +73,11 @@ export async function handleSubmitVerified(args, ctx) {
     };
   }
   const platform = args?.platform || "claude";
+  const source = normalizeSource(args?.source ?? ctx.opts.source);
+  if (source !== "transcripts" && (!args?.dry_run || platform !== "claude")) {
+    return { status: "error", reason: "otel_preview_only", detail: "Collector data is preview-only for Claude; publish with source: transcripts.", windows: [] };
+  }
+  const pullOpts = { ...ctx.opts, source };
 
   // MULTI: the combined cross-platform cascade. The dashboard already SUMS every
   // active platform's pillars (a "claude+codex" row) but never submitted it — this
@@ -73,7 +85,7 @@ export async function handleSubmitVerified(args, ctx) {
   // per window and publish as platform='multi' = the operator's TOTAL usage. Empty
   // windows are skipped so a no-activity window never lands as a degenerate row.
   if (platform === "multi") {
-    const { detected, failed } = await collectMultiPlatforms(ctx.opts);
+    const { detected, failed } = await collectMultiPlatforms(pullOpts);
     if (failed.length) return multiAbortResult(failed, { codename: id.codename, operator_id: id.operator_id });
     if (detected.length < 2) {
       return {
@@ -147,7 +159,7 @@ export async function handleSubmitVerified(args, ctx) {
     };
   }
 
-  const pulled = await pullByPlatform(platform, ctx.opts);
+  const pulled = await pullByPlatform(platform, pullOpts);
   const targets = args?.window
     ? pulled.windows.filter((w) => w.window === args.window)
     : pulled.windows;
@@ -174,6 +186,9 @@ export async function handleSubmitVerified(args, ctx) {
     codename: id.codename,
     operator_id: id.operator_id,
     generatedAt: pulled.generatedAt,
+    source: pulled.source,
+    ...(pulled.source === "otel-cc" ? { publication_eligible: false, source_note: "Retained collector history; request counts are not real turns/sessions. Local signed preview only." } : {}),
+    ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     windows: out,
   };
 }

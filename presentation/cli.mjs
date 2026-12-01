@@ -32,6 +32,11 @@ import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { submitSignedWindow } from "../submit.mjs";
 import {
+  normalizeSource,
+  otelBaseUrl,
+  OTEL_SOURCE_TAG,
+} from "../adapters/otel.mjs";
+import {
   LEADERBOARD_METRIC,
   TOKSCALE_CLIENT_MAP,
   TOKSCALE_SCAN_TIMEOUT_MS,
@@ -819,12 +824,25 @@ export async function detectActivePulls(platform, opts = {}) {
   return (await detectActivePullsDetailed(platform, opts)).active;
 }
 
+// Per-platform source marker for the watch grid (claude only can be otel-backed).
+function watchSourceNote(d) {
+  if (d.source === OTEL_SOURCE_TAG) return "  " + green("source: otel (live; retained history)");
+  if (d.platform === "claude" && d.source === "transcripts")
+    return (
+      "  " +
+      dim(`source: transcripts${d.otelFallback ? " (otel unreachable)" : ""}`)
+    );
+  return "";
+}
+
 async function runWatch({
   platform,
   window: win,
   refresh = 30,
   submit = false,
+  source = "transcripts",
 } = {}) {
+  if (submit && source !== "transcripts") throw new Error("OTEL is preview-only; use --source transcripts to publish.");
   let lines = 0;
   const id = submit ? ensureIdentity() : null;
   const enrolled = !!(
@@ -848,7 +866,7 @@ async function runWatch({
   const draw = async () => {
     // Re-pull each tick so a platform that just started writing logs appears automatically.
     // Scoped by platFilter, so a focused watch never scans platforms it cannot display.
-    const { active: pulls, failed: failedReads } = await detectActivePullsDetailed(platFilter);
+    const { active: pulls, failed: failedReads } = await detectActivePullsDetailed(platFilter, { source });
 
     if (lines > 0) write(CURSOR_UP(lines));
 
@@ -860,7 +878,9 @@ async function runWatch({
     const scopeLabel =
       (platFilter || "all active platforms") +
       "  ·  " +
-      (winFilter ? `window: ${winFilter}` : "all windows");
+      (winFilter ? `window: ${winFilter}` : "all windows") +
+      "  ·  " +
+      `source: ${source}`;
 
     push();
     push(
@@ -869,6 +889,25 @@ async function runWatch({
     push(`  ${dim("─".repeat(w - 4))}`);
     if (failedReads.length) {
       push(`  ${red("!")} ${dim(`could not read ${failedReads.map((f) => f.platform).join(", ")} — totals below exclude it (it is not "no data")`)}`);
+    }
+
+    // --source otel with the collector down: claude drops out of the grid (the pull
+    // throws instead of silently falling back) — say so instead of showing nothing.
+    if (
+      source === "otel" &&
+      (!platFilter || platFilter === "claude") &&
+      failedReads.some((d) => d.platform === "claude")
+    ) {
+      let url = "(invalid SIGRANK_OTEL_URL)";
+      try {
+        url = otelBaseUrl();
+      } catch {
+        /* keep placeholder */
+      }
+      push();
+      push(
+        `  ${red(`source otel: sigrank-otel collector unreachable at ${url}`)} ${dim("— start it or use --source auto")}`,
+      );
     }
 
     if (pulls.length === 0) {
@@ -884,7 +923,9 @@ async function runWatch({
       const byWin = {};
       for (const ww of d.windows || []) byWin[ww.window] = ww;
       push();
-      push(`  ${cyan(plat)}${d.estimated ? dim(" (est)") : ""}`);
+      push(
+        `  ${cyan(plat)}${d.estimated ? dim(" (est)") : ""}${watchSourceNote(d)}`,
+      );
       for (const wk of windows) {
         const ww = byWin[wk];
         const cas = ww ? cascadeFromPillars(ww.pillars) : null;
@@ -1556,6 +1597,9 @@ async function showHelp() {
   writeln(`    ${dim("--refresh")}   poll interval in seconds (default: 30)`);
   writeln(`    ${dim("--once")}      print once and exit (board only)`);
   writeln(`    ${dim("--port")}      proxy port (default: 8787)`);
+  writeln(
+    `    ${dim("--source")}    transcripts (default) · auto · otel (collector preview only)`,
+  );
   writeln();
   writeln(`  ${bold("For AI clients (not typeable)")}`);
   writeln(
@@ -1699,7 +1743,7 @@ async function runEnroll({ label } = {}) {
 }
 
 // ── submit: publish your verified (signed) runs to the board (D7 §5/§8) ─────────
-async function runSubmit({ platform = "claude", window } = {}) {
+async function runSubmit({ platform = "claude", window, source = "transcripts" } = {}) {
   const id = ensureIdentity();
   if (!id.codename || !id.operator_id) {
     writeln(
@@ -1721,6 +1765,7 @@ async function runSubmit({ platform = "claude", window } = {}) {
       window: typeof window === "string" ? window : undefined,
       dry_run: process.argv.includes("--dry-run"),
       confirm: true, // explicit CLI invocation is the confirmation
+      source,
     });
   } catch (e) {
     writeln(red(`  ✗ ${e.message}`));
@@ -1733,12 +1778,24 @@ async function runSubmit({ platform = "claude", window } = {}) {
     return;
   }
 
-  if (out.status === "error" && out.reason === "platform_read_failed") {
+  if (out.status === "error") {
     writeln(red(`  ✗ ${out.detail}`));
     process.exitCode = 1;
     return;
   }
 
+  if (out.source) {
+    writeln(
+      `  ${dim("pillars from")} ${
+        out.source === OTEL_SOURCE_TAG
+          ? green("source: otel (live; retained history)")
+          : dim(
+              `source: transcripts${out.otel_fallback ? " (otel unreachable)" : ""}`,
+            )
+      }`,
+    );
+  }
+  if (out.source_note) writeln(dim(`  ${out.source_note}`));
   writeln();
   let anyRanked = false;
   let anyReceivedNotRanked = false;
@@ -1805,6 +1862,7 @@ export async function runCli(argv) {
     "cache-read",
     "combined-input",
     "port",
+    "source",
   ]);
   const flags = {};
   for (let i = 1; i < args.length; i++) {
@@ -1885,6 +1943,7 @@ export async function runCli(argv) {
         window: typeof flags.window === "string" ? flags.window : undefined,
         refresh: Number(flags.refresh) || 30,
         submit: flags.submit === true || flags.submit === "true",
+        source: normalizeSource(flags.source),
       });
     } else if (cmd === "proxy") {
       await runProxy({ port: flags.port ?? 8787 });
@@ -1899,6 +1958,7 @@ export async function runCli(argv) {
       await runSubmit({
         platform: flags.platform ?? "claude",
         window: flags.window,
+        source: normalizeSource(flags.source),
       });
     } else if (cmd === "--help" || cmd === "-h" || cmd === "help") {
       await showHelp();

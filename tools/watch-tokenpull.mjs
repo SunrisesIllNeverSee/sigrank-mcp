@@ -8,6 +8,7 @@ import { ALL_PLATFORMS } from "../adapters/index.mjs";
 import { ensureIdentity } from "../identity/keystore.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
 import { TOKENPULL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
+import { normalizeSource, sourceMarker } from "../adapters/otel.mjs";
 import {
   pullByPlatform,
   WATCH_SUBMIT_COOLDOWN_MS,
@@ -42,6 +43,12 @@ export const TOOL_DEF = {
         description:
           "which window to watch (default: 7d — most sensitive to recent activity)",
       },
+      source: {
+        type: "string",
+        enum: ["auto", "otel", "transcripts"],
+        description:
+          "Default transcripts. auto = collector if reachable, else transcripts; otel = collector required. Collector sources are preview-only; publishing requires transcripts.",
+      },
       submit: {
         type: "boolean",
         description:
@@ -69,7 +76,8 @@ export async function handleWatchTokenpull(args, ctx) {
   const watchWindow = args?.window || "7d";
   const intervalS = Math.max(10, Number(args?.interval_s) || 60);
 
-  const pulled = await pullByPlatform(platform, ctx.opts);
+  const source = normalizeSource(args?.source ?? ctx.opts.source);
+  const pulled = await pullByPlatform(platform, { ...ctx.opts, source });
   const win = pulled.windows.find((w) => w.window === watchWindow);
   if (!win)
     throw new Error(
@@ -89,6 +97,8 @@ export async function handleWatchTokenpull(args, ctx) {
       detail:
         "watch_tokenpull with submit:true publishes to the public board. Ask the user for approval, then call again with confirm: true.",
     };
+  } else if (args?.submit === true && source !== "transcripts") {
+    auth_submit = { status: "error", reason: "otel_preview_only", detail: "Collector data is preview-only; use source: transcripts to publish." };
   } else if (args?.submit === true) {
     const id = ctx.opts.identity || ensureIdentity();
     if (id.codename && id.operator_id && id.private_key_pkcs8_b64) {
@@ -141,6 +151,10 @@ export async function handleWatchTokenpull(args, ctx) {
     card,
     generatedAt: pulled.generatedAt,
     poll_interval_s: intervalS,
+    source: pulled.source,
+    source_marker: sourceMarker(pulled),
+    ...(pulled.source === "otel-cc" ? { publication_eligible: false, source_grade: win.grade, source_note: "Retained collector history; messages are API request counts, not real turns/sessions." } : {}),
+    ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     auth_submit,
     note: "One snapshot per call — re-call at your poll interval to detect changes.",
   };

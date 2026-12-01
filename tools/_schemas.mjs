@@ -306,6 +306,14 @@ export const SUBMIT_OUTPUT = {
       type: "string",
       description: "Error or skip reason if status is not ok",
     },
+    source: {
+      type: "string",
+      description:
+        "Pillar source for signed payload or preview: otel-cc or transcripts",
+    },
+    publication_eligible: { type: "boolean" },
+    source_note: { type: "string" },
+    otel_fallback: { type: "string" },
   },
 };
 
@@ -335,6 +343,22 @@ export const TOKENPULL_OUTPUT = {
     cascade: CASCADE_OUTPUT,
     card: { type: "string", description: "Deterministic prose summary" },
     generatedAt: { type: "string", description: "ISO timestamp of the pull" },
+    source: {
+      type: "string",
+      description:
+        "Where the pillars came from: 'otel-cc' (live sigrank-otel collector) or 'transcripts' (local session logs)",
+    },
+    publication_eligible: { type: "boolean" },
+    source_grade: { type: ["string", "null"] },
+    source_note: { type: "string" },
+    source_marker: {
+      type: ["string", "null"],
+      description: "Human marker, e.g. 'source: otel (live; retained history)'",
+    },
+    otel_fallback: {
+      type: "string",
+      description: "Present when source=auto fell back to transcripts — why the collector was not used",
+    },
     poll_interval_s: {
       type: "number",
       description: "Advisory poll cadence echoed back (does not make the call block)",
