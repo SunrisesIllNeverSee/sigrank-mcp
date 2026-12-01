@@ -118,6 +118,8 @@ export async function handleWatchTokenpull(args, ctx) {
             fetchImpl: ctx.doFetch,
             platform: pulled.platform,
             now: ctx.opts.now,
+            turns: win.turns,
+            sessions: win.sessions,
           },
         );
         if (auth_submit?.status !== "error")

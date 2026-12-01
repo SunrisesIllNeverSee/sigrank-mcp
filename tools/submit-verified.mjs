@@ -93,6 +93,12 @@ export async function handleSubmitVerified(args, ctx) {
     for (const wk of winKeys) {
       const sum = { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 };
       let msgs = 0;
+      // Per platform: real turns/sessions where the reader supplied them, the
+      // message proxy (turns = messages, sessions = messages/8) for the rest; summed.
+      let turns = 0,
+        sessions = 0,
+        realN = 0,
+        proxyN = 0;
       for (const d of detected) {
         const w = (d.windows || []).find((x) => x.window === wk);
         if (!w) continue;
@@ -101,6 +107,15 @@ export async function handleSubmitVerified(args, ctx) {
         sum.cacheCreate += w.pillars.cacheCreate || 0;
         sum.cacheRead += w.pillars.cacheRead || 0;
         msgs += w.messages || 0;
+        if (Number.isFinite(w.turns) && Number.isFinite(w.sessions) && w.turns > 0) {
+          turns += w.turns;
+          sessions += Math.max(1, w.sessions);
+          realN++;
+        } else if ((w.messages || 0) > 0) {
+          turns += w.messages;
+          sessions += Math.max(1, Math.round(w.messages / 8));
+          proxyN++;
+        }
       }
       if (sum.input + sum.output + sum.cacheCreate + sum.cacheRead <= 0)
         continue; // skip empty window
@@ -113,8 +128,15 @@ export async function handleSubmitVerified(args, ctx) {
         dryRun: !!args?.dry_run,
         force: !!ctx.opts.force,
         report,
+        turns,
+        sessions,
       });
-      out.push({ window: wk, pillars: sum, ...r });
+      out.push({
+        window: wk,
+        pillars: sum,
+        turns_source: !proxyN ? "real" : realN ? "mixed" : "proxy",
+        ...r,
+      });
     }
     return {
       platform: "multi",
@@ -142,6 +164,8 @@ export async function handleSubmitVerified(args, ctx) {
       dryRun: !!args?.dry_run,
       force: !!ctx.opts.force,
       report,
+      turns: w.turns,
+      sessions: w.sessions,
     });
     out.push({ window: w.window, pillars: w.pillars, ...r });
   }

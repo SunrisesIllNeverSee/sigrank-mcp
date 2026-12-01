@@ -907,7 +907,7 @@ async function runWatch({
               ww.pillars,
               ww.messages,
               id,
-              { platform: plat },
+              { platform: plat, turns: ww.turns, sessions: ww.sessions },
             );
             // Pass 6: gate the ✓ on r.ranked (verified + persisted), NOT on
             // r.status === "received". An unenrolled/revoked device gets HTTP
@@ -1454,7 +1454,7 @@ async function runSigRank() {
                     ww.pillars,
                     ww.messages,
                     id,
-                    { platform: d.platform },
+                    { platform: d.platform, turns: ww.turns, sessions: ww.sessions },
                   );
                   const ok = r.status === "received";
                   writeln(
