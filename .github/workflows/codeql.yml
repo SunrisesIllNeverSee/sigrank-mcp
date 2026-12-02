@@ -15,6 +15,7 @@ on:
   schedule:
     # Weekly scan on Monday — catches new queries / regressions between releases.
     - cron: "23 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
