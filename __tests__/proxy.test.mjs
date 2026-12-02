@@ -385,6 +385,16 @@ export async function runProxyTests() {
     assert.strictEqual(directoryMode, 0o700, "proxy data directory mode is 0700");
     assert.strictEqual(fileMode, 0o600, "proxy usage log mode is 0600");
 
+    // Upstream requests use the fixed route path; only the query string is
+    // carried over from the client request.
+    for (const r of seenRequests) {
+      const { pathname, search } = new URL(r.url, "http://upstream.invalid");
+      assert.ok(
+        ["/v1/messages", "/v1/chat/completions", "/v1/responses"].includes(pathname),
+        `unexpected upstream path ${pathname}`,
+      );
+      assert.ok(search.startsWith("?case="), `query string not forwarded: ${r.url}`);
+    }
     const anthRequest = seenRequests.find((r) => r.url.includes("case=stream") && r.url.startsWith("/v1/messages"));
     assert.strictEqual(anthRequest.headers["x-api-key"], "test-anthropic-key");
     assert.strictEqual(anthRequest.headers["anthropic-version"], "2023-06-01");

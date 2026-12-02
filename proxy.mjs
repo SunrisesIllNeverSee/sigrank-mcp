@@ -45,13 +45,13 @@ export function parseProxyPort(value, { allowZero = false } = {}) {
 
 function routeFor(pathname) {
   if (pathname === "/v1/messages") {
-    return { backend: "anthropic", endpoint: "messages" };
+    return { backend: "anthropic", endpoint: "messages", path: "/v1/messages" };
   }
   if (pathname === "/v1/chat/completions") {
-    return { backend: "openai", endpoint: "chat-completions" };
+    return { backend: "openai", endpoint: "chat-completions", path: "/v1/chat/completions" };
   }
   if (pathname === "/v1/responses") {
-    return { backend: "openai", endpoint: "responses" };
+    return { backend: "openai", endpoint: "responses", path: "/v1/responses" };
   }
   return null;
 }
@@ -376,7 +376,10 @@ export async function startProxy({
       return;
     }
 
-    const upstreamUrl = new URL(parsedUrl.pathname + parsedUrl.search, upstreamBase);
+    // Build the upstream URL from the fixed route path, never from the raw
+    // request target, so the client can only choose the query string.
+    const upstreamUrl = new URL(route.path, upstreamBase);
+    upstreamUrl.search = parsedUrl.search;
     // Defense-in-depth: verify the constructed URL origin matches the intended
     // upstream. This prevents an absolute-form request target (e.g.
     // "http://attacker.example/v1/messages") from overriding upstreamBase via
