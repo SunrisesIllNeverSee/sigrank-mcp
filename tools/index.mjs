@@ -25,6 +25,7 @@ import { TOOL_DEF as tokenpullSubmitTool, handleTokenpullSubmit } from "./tokenp
 import { TOOL_DEF as rankWindowsTool, handleRankWindows } from "./rank-windows.mjs";
 import { TOOL_DEF as watchTokenpullTool, handleWatchTokenpull } from "./watch-tokenpull.mjs";
 import { TOOL_DEF as tokenpullCompareTool, handleTokenpullCompare } from "./tokenpull-compare.mjs";
+import { TOOL_DEF as checkIntegrityTool, handleCheckIntegrity } from "./check-integrity.mjs";
 import { TOOL_DEF as enrollTool, handleEnroll } from "./enroll.mjs";
 import { TOOL_DEF as submitVerifiedTool, handleSubmitVerified } from "./submit-verified.mjs";
 import { TOOL_DEF as simulateChangeTool, handleSimulateChange } from "./simulate-change.mjs";
@@ -59,6 +60,7 @@ export const TOOLS = [
   rankWindowsTool,
   watchTokenpullTool,
   tokenpullCompareTool,
+  checkIntegrityTool,
   enrollTool,
   submitVerifiedTool,
   simulateChangeTool,
@@ -211,6 +213,8 @@ export async function callTool(name, args, opts = {}) {
       return handleWatchTokenpull(args, ctx);
     case "tokenpull_compare":
       return handleTokenpullCompare(args, ctx);
+    case "check_integrity":
+      return handleCheckIntegrity(args, ctx);
     case "enroll":
       return handleEnroll(args, ctx);
     case "submit_verified":

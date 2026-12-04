@@ -6,7 +6,7 @@
  * and locks the observable contract from the Phase-2A handoff:
  *
  *   initialize          serverInfo {name:sigrank, version:pkg}, capabilities
- *   tools/list          25 tools, each name+description+inputSchema
+ *   tools/list          26 tools, each name+description+inputSchema
  *   tools/call          get_sigrank_standard_record → canonical record
  *   unknown tool        JSON-RPC -32602 protocol error (NOT isError)
  *   tool failure        successful response with isError:true + text content
@@ -37,7 +37,7 @@ const PKG_VERSION = JSON.parse(
   readFileSync(join(ROOT, "package.json"), "utf8"),
 ).version;
 
-const EXPECTED_TOOLS = 25;
+const EXPECTED_TOOLS = 26;
 const EXPECTED_PROMPTS = [
   "check-my-efficiency",
   "simulate-improvement",

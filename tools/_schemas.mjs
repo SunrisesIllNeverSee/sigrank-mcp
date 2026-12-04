@@ -515,3 +515,31 @@ export const SUGGEST_OUTPUT = {
     },
   },
 };
+
+export const INTEGRITY_OUTPUT = {
+  type: "object",
+  properties: {
+    tool: { type: "string", description: "Integrity tool name" },
+    version: { type: "string", description: "Integrity tool version" },
+    hash: { type: "string", description: "Hash of the integrity tool code that ran" },
+    overall: { type: "string", description: "One-line summary across the windows checked" },
+    windows: {
+      type: "array",
+      description: "One entry per window checked",
+      items: {
+        type: "object",
+        properties: {
+          window: { type: "string", enum: ["7d", "30d", "90d", "all"] },
+          flags: { type: "number", description: "Total flags across every check; a flag means worth a look, not cheating" },
+          population: { type: "object", description: "Requests, finished requests and sessions checked" },
+          checks: {
+            type: "object",
+            description:
+              "Result per check, keyed by check name: flags, score, codes (counts per flag code), a few samples as transcript-file ordinal + line. A check that could not run carries a status instead.",
+          },
+          overall: { type: "string", description: "One-line summary for this window" },
+        },
+      },
+    },
+  },
+};
