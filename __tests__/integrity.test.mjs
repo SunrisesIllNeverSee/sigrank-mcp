@@ -1,0 +1,251 @@
+// Tokenpull Integrity in sigrank-mcp: vendored pin, check_integrity (read-only),
+// submit_verified's optional integrity block (byte-identical when off), TUI status cache.
+// All data is synthetic and written to a temp folder.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { callTool, TOOLS } from "../tools.mjs";
+import { generateIdentity } from "../keystore.mjs";
+import { canonicalJson, verifyPayload } from "../identity/sign.mjs";
+import {
+  VENDORED_SHA256,
+  INTEGRITY_HASH,
+  INTEGRITY_VERSION,
+  INTEGRITY_WINDOWS,
+  integrityBlock,
+  runIntegrity,
+  statusLine,
+  readIntegrityCache,
+  cacheEntry,
+  refreshIntegrityInBackground,
+  CACHE_TTL_MS,
+} from "../lib/integrity.mjs";
+
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+const iso = (ms) => new Date(ms).toISOString();
+const SECRET_SID = "session-secret-abc123";
+
+// One session of clean turns plus two planted flaws (unknown model, impossible context).
+function world() {
+  const root = mkdtempSync(join(tmpdir(), "sig-integ-"));
+  const proj = join(root, "projects", "-p");
+  const data = join(root, "data");
+  mkdirSync(proj, { recursive: true });
+  mkdirSync(data);
+  const lines = [];
+  let parent = null;
+  for (let i = 0; i < 8; i++) {
+    const ms = NOW - 2 * 864e5 + i * 60e3;
+    const flawed = i === 5;
+    const bad = i === 6;
+    lines.push({ type: "user", uuid: `u${i}`, parentUuid: parent, sessionId: SECRET_SID, timestamp: iso(ms - 1000), message: { role: "user", content: "private prompt text" } });
+    lines.push({
+      type: "assistant", uuid: `a${i}`, parentUuid: `u${i}`, sessionId: SECRET_SID, timestamp: iso(ms),
+      requestId: `req_${String(i).padStart(20, "A")}`,
+      message: {
+        id: `msg_${String(i).padStart(20, "B")}`, role: "assistant", stop_reason: "end_turn",
+        model: flawed ? "not-a-model" : "claude-opus-5-5",
+        usage: { input_tokens: 3, output_tokens: 200 + i * 50, cache_read_input_tokens: bad ? 2_000_000 : 20000 + i * 1500, cache_creation_input_tokens: 1500 },
+      },
+    });
+    parent = `a${i}`;
+  }
+  writeFileSync(join(proj, `${SECRET_SID}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return { roots: [join(root, "projects")], dataDir: data, root };
+}
+
+const mockAdapter = {
+  platform: "claude",
+  defaultRoot: () => "/mock",
+  async *messages() {
+    yield { id: "a", sid: "s1", ts: "2026-11-29T00:00:00Z", input: 100, output: 200, cacheCreate: 300, cacheRead: 400, file: "p/s1" };
+  },
+};
+const enrolled = { ...generateIdentity({ device_id: "1f0c9a4e-2b6d-4a1c-9e3f-7d5b2a8c4e10" }), codename: "TestOp", operator_id: "op_1" };
+const subOpts = (w, extra = {}) => ({ apiBase: "http://test.local", adapter: mockAdapter, identity: enrolled, now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir }, ...extra });
+
+test("vendored integrity.mjs is byte-identical to the pinned source", () => {
+  const sha = createHash("sha256").update(readFileSync(new URL("../lib/vendor/tokenpull-integrity.mjs", import.meta.url))).digest("hex");
+  assert.equal(sha, VENDORED_SHA256);
+  assert.equal(INTEGRITY_HASH, sha.slice(0, 16));
+});
+
+test("check_integrity is registered, read-only, and follows the tool conventions", () => {
+  const t = TOOLS.find((x) => x.name === "check_integrity");
+  assert.ok(t, "registered");
+  assert.equal(t.annotations.readOnlyHint, true);
+  assert.deepEqual(t.inputSchema.properties.window.enum, ["7d", "30d", "90d", "all"]);
+  assert.equal(typeof t.description, "string");
+  assert.equal(t.outputSchema.type, "object");
+});
+
+test("check_integrity: per-window checks, flags caught, samples are ordinal + line only", async () => {
+  const w = world();
+  try {
+    const r = await callTool("check_integrity", {}, { now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir } });
+    assert.equal(r.version, INTEGRITY_VERSION);
+    assert.equal(r.hash, INTEGRITY_HASH);
+    assert.equal(r.windows.length, INTEGRITY_WINDOWS.length);
+    const w7 = r.windows.find((x) => x.window === "7d");
+    assert.ok(w7.flags >= 2, "planted flaws flagged");
+    assert.ok(w7.checks.record_integrity.codes.unknown_model >= 1);
+    assert.ok(w7.checks.record_integrity.codes.context_over_limit >= 1);
+    assert.match(w7.overall, /flags? across/);
+    for (const c of Object.values(w7.checks)) {
+      for (const s of c.sample || []) assert.deepEqual(Object.keys(s).sort(), ["code", "file", "line"]);
+    }
+    // nothing private in the output
+    const text = JSON.stringify(r);
+    assert.ok(!text.includes(SECRET_SID) && !text.includes("private prompt text") && !text.includes(w.root));
+    // single window
+    const one = await callTool("check_integrity", { window: "7d" }, { now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir } });
+    assert.equal(one.windows.length, 1);
+    const bad = await callTool("check_integrity", { window: "1y" }, { now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir } });
+    assert.equal(bad.status, "error");
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("check_integrity iterates the checks the tool reports (no hardcoded list)", async () => {
+  const w = world();
+  try {
+    const run = await runIntegrity({ windows: ["7d"], roots: w.roots, dataDir: w.dataDir, now: NOW });
+    const r = await callTool("check_integrity", { window: "7d" }, { now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir } });
+    assert.deepEqual(Object.keys(r.windows[0].checks), Object.keys(run.reports["7d"].checks));
+    // a check added later flows through both views
+    const extra = { ...run.reports["7d"], checks: { ...run.reports["7d"].checks, human_likelihood: { flags: 3, score: 0.5, codes: { x: 3 }, sample: [{ code: "x", file: 1, line: 2, note: "n" }] } } };
+    const b = integrityBlock(extra);
+    assert.deepEqual(b.checks.human_likelihood, { flags: 3, score: 0.5, codes: { x: 3 } });
+    assert.equal(b.flagCount, Object.values(extra.checks).reduce((n, c) => n + (Number.isFinite(c.flags) ? c.flags : 0), 0));
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("integrityBlock: scores and counts only, exact shape", async () => {
+  const w = world();
+  try {
+    const run = await runIntegrity({ windows: ["7d"], roots: w.roots, dataDir: w.dataDir, now: NOW });
+    const b = integrityBlock(run.reports["7d"]);
+    assert.deepEqual(Object.keys(b).sort(), ["checks", "flagCount", "hash", "tool", "version", "window"]);
+    for (const c of Object.values(b.checks)) {
+      assert.deepEqual(Object.keys(c).sort(), ["codes", "flags", "score"]);
+      assert.ok(Object.values(c.codes).every(Number.isFinite));
+    }
+    const text = JSON.stringify(b);
+    assert.ok(!/"(sample|file|line|sid|path)"/.test(text));
+    assert.ok(!text.includes(SECRET_SID) && !text.includes(w.root));
+    // source_agreement had no collector rows: reported as not run, not as zero flags
+    assert.equal(b.checks.source_agreement.flags, null);
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("submit_verified: integrity off leaves the signed payload byte-identical", async () => {
+  const w = world();
+  try {
+    const base = await callTool("submit_verified", { window: "all", dry_run: true }, subOpts(w));
+    const off = await callTool("submit_verified", { window: "all", dry_run: true, integrity: false }, subOpts(w));
+    const p0 = base.windows[0], p1 = off.windows[0];
+    assert.equal(p0.status, "dry_run");
+    assert.ok(!("integrity" in p0.payload));
+    assert.equal(canonicalJson(p0.payload), canonicalJson(p1.payload));
+    assert.equal(p0.signature, p1.signature);
+    assert.equal(p0.payload.agent.snapshot_hash, p1.payload.agent.snapshot_hash);
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("submit_verified: integrity on shows the block in dry_run, signed with the payload", async () => {
+  const w = world();
+  try {
+    const off = await callTool("submit_verified", { window: "all", dry_run: true }, subOpts(w));
+    const on = await callTool("submit_verified", { window: "all", dry_run: true, integrity: true }, subOpts(w));
+    const p = on.windows[0].payload;
+    assert.ok(p.integrity, "block present");
+    assert.equal(p.integrity.window, "all");
+    assert.equal(p.integrity.hash, INTEGRITY_HASH);
+    assert.ok(p.integrity.flagCount >= 2);
+    assert.notEqual(p.agent.snapshot_hash, off.windows[0].payload.agent.snapshot_hash, "block is part of the signed bytes");
+    assert.ok(verifyPayload(p, on.windows[0].signature, p.agent.public_key), "signature verifies over the payload with the block");
+    // everything else in the payload is unchanged
+    const { integrity, ...rest } = p;
+    const stripped = { ...rest, agent: { ...rest.agent, snapshot_hash: "" } };
+    const ref = { ...off.windows[0].payload, agent: { ...off.windows[0].payload.agent, snapshot_hash: "" } };
+    assert.equal(canonicalJson(stripped), canonicalJson(ref));
+    assert.ok(!JSON.stringify(p.integrity).includes(SECRET_SID));
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("submit_verified: integrity publish is refused until the server accepts the block; non-claude refused", async () => {
+  const w = world();
+  try {
+    let fetched = false;
+    const fetchImpl = async () => { fetched = true; return { ok: true, status: 202, json: async () => ({}) }; };
+    const pub = await callTool("submit_verified", { window: "all", confirm: true, integrity: true }, subOpts(w, { fetchImpl }));
+    assert.equal(pub.status, "error");
+    assert.equal(pub.reason, "integrity_not_accepted_yet");
+    assert.equal(fetched, false, "nothing sent");
+    const other = await callTool("submit_verified", { window: "all", dry_run: true, integrity: true, platform: "codex" }, subOpts(w));
+    assert.equal(other.reason, "integrity_claude_only");
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("TUI status line and cache: 'not checked' until a result exists", () => {
+  assert.equal(statusLine(null, "7d"), "integrity: not checked · 7d");
+  const cache = { at: NOW, windows: { "7d": { flags: 5, version: "0.1.0", hash: "x" }, "30d": { flags: 1, version: "0.1.0", hash: "x" } } };
+  assert.equal(statusLine(cache, "7d"), "integrity: 5 flags · checked 7d · v0.1.0");
+  assert.equal(statusLine(cache, "30d"), "integrity: 1 flag · checked 30d · v0.1.0");
+  assert.equal(statusLine(cache, "90d"), "integrity: not checked · 90d");
+  const dir = mkdtempSync(join(tmpdir(), "sig-integ-cache-"));
+  try {
+    assert.equal(readIntegrityCache(dir), null);
+    writeFileSync(join(dir, "integrity-last.json"), JSON.stringify(cache));
+    assert.deepEqual(readIntegrityCache(dir), cache);
+    writeFileSync(join(dir, "integrity-last.json"), "{not json");
+    assert.equal(readIntegrityCache(dir), null);
+    assert.deepEqual(cacheEntry({ version: "0.1.0", hash: "h", checks: { a: { flags: 2 }, b: { status: "not_run" } } }), { flags: 2, version: "0.1.0", hash: "h" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("background refresh: never blocks, honors TTL and opt-out", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sig-integ-bg-"));
+  try {
+    const calls = [];
+    const fake = (cmd, args) => {
+      calls.push([cmd, args]);
+      const handlers = {};
+      return { on: (e, f) => { handlers[e] = f; }, unref: () => {}, fire: () => handlers.exit?.() };
+    };
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: { SIGRANK_NO_INTEGRITY: "1" }, spawnFn: fake }), null);
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: { CI: "true" }, spawnFn: fake }), null);
+    assert.equal(calls.length, 0);
+    let done = 0;
+    const child = refreshIntegrityInBackground(() => { done++; }, { dir, env: {}, now: NOW, spawnFn: fake });
+    assert.ok(child, "stale/missing cache starts a worker");
+    assert.match(calls[0][1][0], /integrity-worker\.mjs$/);
+    assert.equal(done, 0, "returns before the worker finishes");
+    child.fire();
+    assert.equal(done, 1);
+    writeFileSync(join(dir, "integrity-last.json"), JSON.stringify({ at: NOW - 1000, windows: {} }));
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: {}, now: NOW, spawnFn: fake }), null, "fresh cache: no worker");
+    assert.ok(CACHE_TTL_MS > 0);
+    // a throwing spawn never reaches the caller
+    writeFileSync(join(dir, "integrity-last.json"), JSON.stringify({ at: 0, windows: {} }));
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: {}, now: NOW, spawnFn: () => { throw new Error("boom"); } }), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

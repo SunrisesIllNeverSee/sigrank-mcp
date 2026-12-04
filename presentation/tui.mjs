@@ -27,6 +27,7 @@ import { pathToFileURL } from "node:url";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { LEADERBOARD_METRIC } from "../lib/constants.mjs";
+import { readIntegrityCache, refreshIntegrityInBackground, statusLine as integrityStatusLine } from "../lib/integrity.mjs";
 
 // Version read from the shared pkg-version helper (single source of truth —
 // matches cli.mjs; never hardcode, that's what caused the version drift).
@@ -35,6 +36,9 @@ const VERSION = pkgVersion();
 // "sigrank X available" text for the header; null unless runTui found a newer
 // release (cached result at launch, registry refresh in the background).
 let _updateNotice = null;
+// Tokenpull Integrity status: last cached result (counts only), refreshed in a separate
+// process at launch. Null until a result exists → the lines read "not checked".
+let _integrityCache = null;
 const _updateVersion = () => (_updateNotice ? _updateNotice.split(" ")[1] : null);
 
 // Expensive platform readers that the Dashboard only runs on explicit user
@@ -1362,6 +1366,15 @@ function renderDashboard(data, status = "", scrollState = 0) {
     emit(
       `  ${dim(`  ▼ ${win.below} row${win.below > 1 ? "s" : ""} below · ↑↓ scroll`)}${win.offset > 0 ? dim(` · ${win.offset}/${win.maxOffset}`) : ""}`,
     );
+  }
+
+  // Integrity status, one line per window from the cached last result (never computed here;
+  // a background process refreshes the cache). Skipped when there is no spare room.
+  if (budget - used >= 4 + 8) {
+    for (const wk of WINS) {
+      const line = integrityStatusLine(_integrityCache, wk);
+      emit(`  ${dim(`  ${line}`)}`);
+    }
   }
 
   // (Υ Trend moved to the dedicated Trends tab [2] — every metric, with sub-views.)
@@ -3385,6 +3398,14 @@ export async function runTui({
       }
     })
     .catch(() => {});
+
+  // Integrity status: show the cached last result at once, refresh in a separate process
+  // when stale (never blocks the TUI; lines read "not checked" until a result exists).
+  _integrityCache = readIntegrityCache();
+  refreshIntegrityInBackground(() => {
+    _integrityCache = readIntegrityCache();
+    redraw().catch(() => {});
+  });
 
   // ── Initial data load
   const loadAll = async () => {

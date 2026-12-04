@@ -9,6 +9,7 @@ import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
 import { _computeReportBlock } from "./_report.mjs";
+import { runIntegrity, integrityBlock, INTEGRITY_SERVER_ACCEPTS } from "../lib/integrity.mjs";
 import { normalizeSource, OTEL_SOURCE_TAG } from "../adapters/otel.mjs";
 import {
   evaluatePublication,
@@ -21,7 +22,7 @@ import {
 export const TOOL_DEF = {
   name: "submit_verified",
   description:
-    "Publish your LOCAL token runs to the SigRank board as a VERIFIED operator — the enrolled, signed path. Reads your pillars (tokenpull), builds the canonical Schema 1.0 snapshot per window, ed25519-signs it with your device key, and POSTs to /api/v1/snapshots. Requires `npx sigrank enroll` first (a bound device). Only signed submissions from a trusted device rank on the board. Token-only; the private key never leaves your machine. Publishing requires `confirm: true` (ask the user first); pass dry_run:true to inspect the exact signed payload without publishing and without confirm.",
+    "Publish your LOCAL token runs to the SigRank board as a VERIFIED operator — the enrolled, signed path. Reads your pillars (tokenpull), builds the canonical Schema 1.0 snapshot per window, ed25519-signs it with your device key, and POSTs to /api/v1/snapshots. Requires `npx sigrank enroll` first (a bound device). Only signed submissions from a trusted device rank on the board. Token-only; the private key never leaves your machine. Publishing requires `confirm: true` (ask the user first); pass dry_run:true to inspect the exact signed payload without publishing and without confirm. Optional `integrity: true` (default off) adds a Tokenpull Integrity block to the signed snapshot: per-check flag counts and scores plus the tool version and hash, no text, line numbers or session ids (Claude only; run check_integrity first to see the detail).",
   annotations: {
     title: "Submit verified score",
     ...ANNOTATIONS.destructiveHint,
@@ -52,6 +53,11 @@ export const TOOL_DEF = {
         type: "boolean",
         description:
           "REQUIRED to publish: must be true, set only after the user has explicitly approved submitting. Not needed with dry_run:true.",
+      },
+      integrity: {
+        type: "boolean",
+        description:
+          "default false. When true, add an `integrity` block (tool, version, hash, window, per-check flags/score/codes, flagCount) to each signed snapshot. Scores and counts only. Claude platform only. Use dry_run:true to see the block before publishing.",
       },
       dry_run: {
         type: "boolean",
@@ -85,6 +91,32 @@ export async function handleSubmitVerified(args, ctx) {
     return { status: "error", reason: "otel_preview_only", detail: "The collector source is Claude-only; use source: transcripts for other platforms and multi.", windows: [] };
   }
   const pullOpts = { ...ctx.opts, source };
+
+  // Optional integrity block (default off). Claude transcripts only: the checks read
+  // Claude Code logs, so a block on another platform or on the combined cascade would
+  // describe data the snapshot does not contain.
+  const wantIntegrity = args?.integrity === true;
+  if (wantIntegrity && platform !== "claude") {
+    return { status: "error", reason: "integrity_claude_only", detail: "integrity: true is available for platform: claude only.", windows: [] };
+  }
+  if (wantIntegrity && !args?.dry_run && !INTEGRITY_SERVER_ACCEPTS) {
+    return {
+      status: "error",
+      reason: "integrity_not_accepted_yet",
+      detail: "The board does not accept an integrity block yet (its snapshot schema is strict). Use dry_run: true to inspect the block, or publish without integrity.",
+      windows: [],
+    };
+  }
+  const integrityRun = wantIntegrity
+    ? await runIntegrity({
+        windows: args?.window ? [args.window] : undefined,
+        roots: ctx.opts.integrity?.roots,
+        dataDir: ctx.opts.integrity?.dataDir,
+        now: ctx.opts.now,
+      })
+    : null;
+  const integrityFor = (wk) =>
+    integrityRun?.reports?.[wk] ? { integrity: integrityBlock(integrityRun.reports[wk]) } : {};
 
   // MULTI: the combined cross-platform cascade. The dashboard already SUMS every
   // active platform's pillars (a "claude+codex" row) but never submitted it — this
@@ -201,6 +233,7 @@ export async function handleSubmitVerified(args, ctx) {
       force: !!ctx.opts.force,
       report,
       ...measureWindow(w, local),
+      ...integrityFor(w.window),
     });
     out.push({
       window: w.window,

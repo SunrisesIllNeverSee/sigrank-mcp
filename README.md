@@ -86,7 +86,7 @@ The entry point automatically runs an MCP stdio server when launched without a t
 
 | Task | Tools |
 | --- | --- |
-| Inspect local usage | `tokenpull`, `rank_windows`, `tokenpull_compare` |
+| Inspect local usage | `tokenpull`, `rank_windows`, `tokenpull_compare`, `check_integrity` |
 | Calculate from supplied counts | `rank_paste`, `get_sigrank_standard_record` |
 | Read public results | `get_leaderboard`, `get_operator`, `discover_peers` |
 | Explore possible changes | `diagnose_cascade`, `simulate_change`, `suggest_improvements` |

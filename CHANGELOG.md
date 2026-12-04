@@ -14,6 +14,12 @@
 
 ## Unreleased
 
+### Integrity
+
+* New read-only MCP tool `check_integrity`: runs Tokenpull Integrity (record integrity, source agreement, cache pumping, double counting) over your local Claude Code logs and returns per-window flags, scores, codes, and a few samples as file ordinal + line. A flag means worth a look, not cheating. Nothing is sent or signed.
+* `submit_verified` takes an optional `integrity: true` (default off). When on, the signed snapshot carries an `integrity` block of per-check flag counts and scores plus tool version and hash. No text, line numbers or session ids. `dry_run` shows it. With the flag off the payload is byte-identical. Real publishes with the flag are refused until the board accepts the block.
+* TUI Dashboard: one integrity status line per window from a cached last result, refreshed in a background process (`SIGRANK_NO_INTEGRITY=1` to opt out). Shows "not checked" until a result exists.
+
 ### TUI
 
 * Dashboard identity block: build archetype (pixel glyph + name), Υ, operating ratio and class for your combined all-time cascade; one-line form on small terminals

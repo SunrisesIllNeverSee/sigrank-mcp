@@ -187,6 +187,13 @@ export function buildPayload(
   if (opts.report && typeof opts.report === "object") {
     payload.report = opts.report;
   }
+
+  // Optional Tokenpull Integrity block (submit_verified integrity:true). Scores and
+  // counts only — built by lib/integrity.mjs integrityBlock(). Absent unless the
+  // caller passes it, so the payload (and its signed bytes) are unchanged when off.
+  if (opts.integrity && typeof opts.integrity === "object") {
+    payload.integrity = opts.integrity;
+  }
   payload.agent.snapshot_hash = snapshotHash(payload);
   return payload;
 }
