@@ -18,7 +18,7 @@
 
 * New read-only MCP tool `check_integrity`: runs Tokenpull Integrity (record integrity, source agreement, cache pumping, double counting) over your local Claude Code logs and returns per-window flags, scores, codes, and a few samples as file ordinal + line. A flag means worth a look, not cheating. Nothing is sent or signed.
 * `submit_verified` takes an optional `integrity: true` (default off). When on, the signed snapshot carries an `integrity` block of per-check flag counts and scores plus tool version and hash. No text, line numbers or session ids. `dry_run` shows it. With the flag off the payload is byte-identical. The board accepts the block (sigrank-app #521).
-* TUI Dashboard: an integrity matrix (checks by windows; tick when clean, amber count when flagged, dash when not run) from a cached last result, refreshed by one background process at a time (`SIGRANK_NO_INTEGRITY=1` to opt out). Falls back to one line on small terminals and shows "not checked" until a result exists.
+* TUI Dashboard: an integrity matrix (checks by windows; tick when clean, amber count when flagged, dash when not run) from a cached last result, refreshed by one detached background process at a time, with a 30-minute backoff after a failed run (`SIGRANK_NO_INTEGRITY=1` to opt out). Falls back to one line on small terminals and shows "not checked" until a result exists.
 
 ### TUI
 

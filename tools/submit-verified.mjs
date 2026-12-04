@@ -107,14 +107,19 @@ export async function handleSubmitVerified(args, ctx) {
       windows: [],
     };
   }
-  const integrityRun = wantIntegrity
-    ? await runIntegrity({
+  let integrityRun = null;
+  if (wantIntegrity) {
+    try {
+      integrityRun = await runIntegrity({
         windows: args?.window ? [args.window] : undefined,
         roots: ctx.opts.integrity?.roots,
         dataDir: ctx.opts.integrity?.dataDir,
         now: ctx.opts.now,
-      })
-    : null;
+      });
+    } catch (e) {
+      return { status: "error", reason: "integrity_failed", detail: `Integrity checks failed to run: ${e.message}. Nothing was sent; retry, or submit without integrity.`, windows: [] };
+    }
+  }
   const integrityFor = (wk) =>
     integrityRun?.reports?.[wk] ? { integrity: integrityBlock(integrityRun.reports[wk]) } : {};
 
@@ -235,6 +240,12 @@ export async function handleSubmitVerified(args, ctx) {
       ...measureWindow(w, local),
       ...integrityFor(w.window),
     });
+    const sent = integrityFor(w.window);
+    if (sent.integrity && r.httpStatus >= 400 && r.httpStatus < 500) {
+      const why = r.detail || r.reason;
+      r.reason = "integrity_block_rejected";
+      r.detail = `The board rejected this snapshot with HTTP ${r.httpStatus} and it carried an integrity block (${why}). The integrity block may be the cause; retry without integrity: true.`;
+    }
     out.push({
       window: w.window,
       pillars: w.pillars,

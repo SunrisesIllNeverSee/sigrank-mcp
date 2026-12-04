@@ -25,6 +25,9 @@ import {
   releaseIntegrityLock,
   integrityLockHeld,
   checkView,
+  retryInMinutes,
+  writeIntegrityAttempt,
+  RETRY_MS,
   renderIntegrityBlock,
   checkLabel,
   ageLabel,
@@ -363,4 +366,72 @@ test("integrity block: NO_COLOR / plain mode has no ANSI", () => {
   assert.equal(ageLabel(30_000), "just now");
   assert.equal(ageLabel(5 * 60_000), "5m ago");
   assert.equal(ageLabel(3 * 86400_000), "3d ago");
+});
+
+test("backoff: a failed attempt blocks respawn for 30 min, then retries; TUI says 'check failed'", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sig-integ-bo-"));
+  try {
+    let spawned = 0;
+    const fake = () => { spawned++; return { on() {}, unref() {} }; };
+    writeIntegrityAttempt(dir, false, NOW);
+    assert.equal(retryInMinutes(dir, NOW + 10 * 60_000), 20);
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: {}, now: NOW + 10 * 60_000, spawnFn: fake }), null);
+    assert.equal(spawned, 0);
+    assert.equal(retryInMinutes(dir, NOW + RETRY_MS + 1), 0);
+    assert.ok(refreshIntegrityInBackground(null, { dir, env: {}, now: NOW + RETRY_MS + 1, spawnFn: fake }), "retries after the window");
+    assert.equal(spawned, 1);
+    // spawning records an unfinished attempt, which also backs off
+    assert.ok(retryInMinutes(dir, NOW + RETRY_MS + 2) > 0);
+    writeIntegrityAttempt(dir, true, NOW);
+    assert.equal(retryInMinutes(dir, NOW + 1), 0, "a successful attempt never blocks");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.deepEqual(lines(null, { retryIn: 12 }), ["INTEGRITY  integrity: check failed · retry in 12m"]);
+  assert.deepEqual(lines(null, { retryIn: 0 }), ["INTEGRITY  not checked"]);
+});
+
+test("lock takeover race: two takeovers of a stale lock yield one worker", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sig-integ-race-"));
+  try {
+    assert.equal(acquireIntegrityLock(dir, { pid: 1, now: NOW + 3_540_000, alive: () => true }), true);
+    let nested = false, bGot = null;
+    const alive = (pid) => {
+      if (pid === 2) return true; // B is live once it holds the lock
+      if (!nested) { // A is mid-takeover when B completes its own takeover
+        nested = true;
+        bGot = acquireIntegrityLock(dir, { pid: 2, now: NOW + 3_600_000, alive: (p) => p === 2 });
+      }
+      return false; // pid 1 is dead
+    };
+    const aGot = acquireIntegrityLock(dir, { pid: 3, now: NOW + 3_600_000, alive });
+    assert.equal(bGot, true);
+    assert.equal(aGot, false, "A must not remove B's fresh lock");
+    assert.equal(JSON.parse(readFileSync(join(dir, "integrity-worker.lock"), "utf8")).pid, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("integrity block cells: 99+ is padded from its own length; empty window is bad_window", async () => {
+  const out = lines(mk({ "7d": { ...CLEAN, cache_pumping: 250 }, "30d": CLEAN }));
+  assert.equal(out[4], "cache      99+    ✓");
+  const bad = await callTool("check_integrity", { window: "" }, { now: NOW });
+  assert.equal(bad.reason, "bad_window");
+});
+
+test("submit_verified: integrity failure and board rejection are explicit", async () => {
+  const w = world();
+  try {
+    const broken = await callTool("submit_verified", { window: "all", dry_run: true, integrity: true }, subOpts(w, { integrity: { roots: 5, dataDir: w.dataDir } }));
+    assert.equal(broken.reason, "integrity_failed");
+    const reject = async () => ({ ok: false, status: 422, json: async () => ({ reason: "invalid_payload" }) });
+    const r = await callTool("submit_verified", { window: "all", confirm: true, integrity: true }, subOpts(w, { fetchImpl: reject, force: true }));
+    assert.equal(r.windows[0].reason, "integrity_block_rejected");
+    assert.match(r.windows[0].detail, /integrity block/);
+    const r2 = await callTool("submit_verified", { window: "all", confirm: true }, subOpts(w, { fetchImpl: reject, force: true }));
+    assert.equal(r2.windows[0].reason, "invalid_payload", "no integrity block: reason untouched");
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
 });

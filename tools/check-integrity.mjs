@@ -33,7 +33,7 @@ export const TOOL_DEF = {
 };
 
 export async function handleCheckIntegrity(args, ctx) {
-  const windows = args?.window ? [args.window] : INTEGRITY_WINDOWS;
+  const windows = args?.window !== undefined ? [args.window] : INTEGRITY_WINDOWS;
   if (!INTEGRITY_WINDOWS.includes(windows[0])) {
     return { status: "error", reason: "bad_window", detail: `window must be one of ${INTEGRITY_WINDOWS.join(", ")}.` };
   }

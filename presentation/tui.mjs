@@ -27,7 +27,7 @@ import { pathToFileURL } from "node:url";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { LEADERBOARD_METRIC } from "../lib/constants.mjs";
-import { readIntegrityCache, refreshIntegrityInBackground, renderIntegrityBlock } from "../lib/integrity.mjs";
+import { readIntegrityCache, refreshIntegrityInBackground, renderIntegrityBlock, retryInMinutes } from "../lib/integrity.mjs";
 
 // Version read from the shared pkg-version helper (single source of truth —
 // matches cli.mjs; never hardcode, that's what caused the version drift).
@@ -1377,7 +1377,7 @@ function renderDashboard(data, status = "", scrollState = 0) {
     const painters = useColor
       ? { ok: green, flag: (t) => paint(c.gold, t), off: dim, head: bold }
       : null;
-    for (const line of renderIntegrityBlock(_integrityCache, { width: w, rows: spare, color: painters })) emit(`  ${line}`);
+    for (const line of renderIntegrityBlock(_integrityCache, { width: w, rows: spare, color: painters, retryIn: retryInMinutes() })) emit(`  ${line}`);
     if (spare >= 1) emit();
   }
 
