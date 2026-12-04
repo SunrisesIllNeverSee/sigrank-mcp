@@ -30,7 +30,7 @@
     0.07807093364201445,
     0.08582325934869225,
     0.0076814799100825525,
-    0.00008140008140008139,
+    8.140008140008139e-05,
     0.040148450360832644,
     0.6088431503258778,
     0.039483593383698085,
@@ -102,10 +102,6 @@
       "timing": 0.9585,
       "behaviour": 0.9963,
       "texture": 0.9995
-    },
-    "heldOutAdversaries": {
-      "typingMimicBot_humanPrompts_caughtBelow05": 0.0114,
-      "scriptedPrompts_humanTiming_passedAbove05": 0.0143
     },
     "weights": {
       "latency_median_log10s": 0.391,

@@ -21,6 +21,10 @@ import {
   readIntegrityCache,
   cacheEntry,
   refreshIntegrityInBackground,
+  acquireIntegrityLock,
+  releaseIntegrityLock,
+  integrityLockHeld,
+  checkView,
   CACHE_TTL_MS,
 } from "../lib/integrity.mjs";
 
@@ -73,7 +77,7 @@ test("vendored files are byte-identical to the pinned source", () => {
     assert.equal(sha, want, name);
   }
   assert.match(INTEGRITY_HASH, /^[0-9a-f]{16}$/);
-  assert.equal(INTEGRITY_HASH, "59ad6ad10bd96829", "toolHash over integrity.mjs + humanlike.mjs + model");
+  assert.equal(INTEGRITY_HASH, "62deaa86ac08746e", "toolHash over integrity.mjs + humanlike.mjs + model");
   assert.throws(() => readFileSync(new URL("../lib/vendor/tokenpull-integrity/crossadapter.mjs", import.meta.url)), "dev-only file is not vendored");
 });
 
@@ -256,4 +260,30 @@ test("background refresh: never blocks, honors TTL and opt-out", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("worker lock: one at a time, stale locks are replaced, note is surfaced", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sig-integ-lock-"));
+  try {
+    const live = () => true, dead = () => false;
+    assert.equal(acquireIntegrityLock(dir, { pid: 111, now: NOW, alive: live }), true);
+    assert.equal(acquireIntegrityLock(dir, { pid: 222, now: NOW + 1000, alive: live }), false, "live lock blocks a second worker");
+    assert.equal(integrityLockHeld(dir, { now: NOW + 1000, alive: live }), true);
+    // refresh does not spawn while a worker holds the lock
+    let spawned = 0;
+    assert.equal(refreshIntegrityInBackground(null, { dir, env: {}, now: NOW + 1000, alive: live, spawnFn: () => { spawned++; return {}; } }), null);
+    assert.equal(spawned, 0);
+    assert.equal(acquireIntegrityLock(dir, { pid: 222, now: NOW + 1000, alive: dead }), true, "dead pid: stale, taken over");
+    assert.equal(acquireIntegrityLock(dir, { pid: 333, now: NOW + 3_600_000, alive: live }), true, "too old: stale, taken over");
+    releaseIntegrityLock(dir, 999); // not the owner: no-op
+    assert.equal(integrityLockHeld(dir, { now: NOW + 3_600_000, alive: live }), true);
+    releaseIntegrityLock(dir, 333);
+    assert.equal(integrityLockHeld(dir, { now: NOW + 3_600_000, alive: live }), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const v = checkView({ flags: 1, score: 0.9, codes: { likely_scripted_session: 1 }, calibration: { auc: 0.9, note: "calibrated on one operator; false-alarm rate on other operators not yet measured" }, sample: [] });
+  assert.match(v.note, /calibrated on one operator/);
+  assert.ok(!("calibration" in v));
+  assert.ok(!("note" in checkView({ flags: 0, score: 1, codes: {}, sample: [] })));
 });
