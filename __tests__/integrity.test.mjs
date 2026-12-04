@@ -25,6 +25,9 @@ import {
   releaseIntegrityLock,
   integrityLockHeld,
   checkView,
+  renderIntegrityBlock,
+  checkLabel,
+  ageLabel,
   CACHE_TTL_MS,
 } from "../lib/integrity.mjs";
 
@@ -226,7 +229,7 @@ test("TUI status line and cache: 'not checked' until a result exists", () => {
     assert.deepEqual(readIntegrityCache(dir), cache);
     writeFileSync(join(dir, "integrity-last.json"), "{not json");
     assert.equal(readIntegrityCache(dir), null);
-    assert.deepEqual(cacheEntry({ version: "0.1.0", hash: "h", checks: { a: { flags: 2 }, b: { status: "not_run" } } }), { flags: 2, version: "0.1.0", hash: "h" });
+    assert.deepEqual(cacheEntry({ version: "0.1.0", hash: "h", checks: { a: { flags: 2 }, b: { status: "not_run" } } }), { flags: 2, version: "0.1.0", hash: "h", checks: { a: 2, b: null } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -286,4 +289,73 @@ test("worker lock: one at a time, stale locks are replaced, note is surfaced", (
   assert.match(v.note, /calibrated on one operator/);
   assert.ok(!("calibration" in v));
   assert.ok(!("note" in checkView({ flags: 0, score: 1, codes: {}, sample: [] })));
+});
+
+// ── TUI matrix block: render snapshots ──────────────────────────────────────────
+const E = (checks) => ({ flags: 0, version: "0.1.0", hash: "62deaa86ac08746e", checks });
+const CLEAN = { record_integrity: 0, source_agreement: 0, cache_pumping: 0, human_likelihood: 0, double_counting: 0 };
+const mk = (per) => ({ at: NOW - 2 * 3600_000, windows: Object.fromEntries(Object.entries(per).map(([w, c]) => [w, E(c)])) });
+const strip = (t) => t.replace(/\x1b\[[0-9;]*m/g, "");
+const tag = (n) => (t) => `<${n}>${t}</${n}>`;
+const painters = { ok: tag("g"), flag: tag("a"), off: tag("d"), head: tag("b") };
+
+const lines = (cache, o) => renderIntegrityBlock(cache, { now: NOW, ...o }).map((l) => l.trimEnd());
+
+test("integrity block: clean snapshot", () => {
+  assert.deepEqual(lines(mk({ "7d": CLEAN, "30d": CLEAN, "90d": CLEAN, all: CLEAN })), [
+    "INTEGRITY  v0.1.0 · 62deaa86 · checked 2h ago",
+    "           7d    30d   90d   all",
+    "records     ✓     ✓     ✓     ✓",
+    "sources     ✓     ✓     ✓     ✓",
+    "cache       ✓     ✓     ✓     ✓",
+    "human       ✓     ✓     ✓     ✓",
+    "double      ✓     ✓     ✓     ✓",
+  ]);
+});
+
+test("integrity block: flagged snapshot, unknown check keeps its (shortened) key", () => {
+  const flagged = { ...CLEAN, record_integrity: 3, cache_pumping: 12, brand_new_check_name: 1 };
+  assert.deepEqual(lines(mk({ "7d": flagged, "30d": CLEAN, "90d": CLEAN, all: CLEAN })), [
+    "INTEGRITY  v0.1.0 · 62deaa86 · checked 2h ago",
+    "            7d    30d   90d   all",
+    "records      3     ✓     ✓     ✓",
+    "sources      ✓     ✓     ✓     ✓",
+    "cache       12     ✓     ✓     ✓",
+    "human        ✓     ✓     ✓     ✓",
+    "double       ✓     ✓     ✓     ✓",
+    "brand ne     1     –     –     –",
+  ]);
+  assert.equal(checkLabel("brand_new_check_name"), "brand ne");
+  assert.equal(checkLabel("record_integrity"), "records");
+});
+
+test("integrity block: a check that did not run shows a dim dash, never a flag or a tick", () => {
+  const out = lines(mk({ "7d": { ...CLEAN, source_agreement: null }, "30d": CLEAN }));
+  assert.equal(out[3], "sources     –     ✓");
+  const colored = renderIntegrityBlock(mk({ "7d": { ...CLEAN, source_agreement: null, cache_pumping: 2 } }), { now: NOW, color: painters });
+  assert.ok(colored[3].includes("<d>"), "not-run cell is dim");
+  assert.ok(colored[4].includes("<a>"), "flag count is amber");
+  assert.ok(colored[2].includes("<g>"), "clean tick is green");
+  assert.ok(!colored.join("").includes("red"), "never red");
+});
+
+test("integrity block: falls back to one line when narrow or short, and 'not checked' without a cache", () => {
+  const c = mk({ "7d": { ...CLEAN, record_integrity: 5 }, "30d": CLEAN });
+  c.windows["7d"].flags = 5;
+  assert.deepEqual(lines(c, { width: 30 }), ["integrity: 5 flags · checked 7d · v0.1.0"]);
+  assert.deepEqual(lines(c, { rows: 3 }), ["integrity: 5 flags · checked 7d · v0.1.0"]);
+  assert.deepEqual(lines(c, { rows: 0 }), []);
+  assert.deepEqual(lines(null), ["INTEGRITY  not checked"]);
+  // a cache from before per-check cells existed has no matrix: single line
+  const old = { at: NOW, windows: { "7d": { flags: 2, version: "0.1.0", hash: "x" } } };
+  assert.deepEqual(lines(old), ["integrity: 2 flags · checked 7d · v0.1.0"]);
+});
+
+test("integrity block: NO_COLOR / plain mode has no ANSI", () => {
+  const out = renderIntegrityBlock(mk({ "7d": { ...CLEAN, cache_pumping: 4, source_agreement: null } }), { now: NOW, color: null }).join("\n");
+  assert.equal(out, strip(out));
+  assert.ok(!out.includes("\x1b"));
+  assert.equal(ageLabel(30_000), "just now");
+  assert.equal(ageLabel(5 * 60_000), "5m ago");
+  assert.equal(ageLabel(3 * 86400_000), "3d ago");
 });

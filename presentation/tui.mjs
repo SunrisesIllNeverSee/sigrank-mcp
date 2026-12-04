@@ -27,7 +27,7 @@ import { pathToFileURL } from "node:url";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { LEADERBOARD_METRIC } from "../lib/constants.mjs";
-import { readIntegrityCache, refreshIntegrityInBackground, statusLine as integrityStatusLine } from "../lib/integrity.mjs";
+import { readIntegrityCache, refreshIntegrityInBackground, renderIntegrityBlock } from "../lib/integrity.mjs";
 
 // Version read from the shared pkg-version helper (single source of truth —
 // matches cli.mjs; never hardcode, that's what caused the version drift).
@@ -1368,13 +1368,17 @@ function renderDashboard(data, status = "", scrollState = 0) {
     );
   }
 
-  // Integrity status, one line per window from the cached last result (never computed here;
-  // a background process refreshes the cache). Skipped when there is no spare room.
-  if (budget - used >= 4 + 8) {
-    for (const wk of WINS) {
-      const line = integrityStatusLine(_integrityCache, wk);
-      emit(`  ${dim(`  ${line}`)}`);
-    }
+  // Integrity block (checks × windows matrix) from the cached last result; never computed
+  // here (a background process refreshes the cache). Falls back to one line, then nothing,
+  // when there is no spare room. NO_COLOR / non-TTY: plain glyphs, no ANSI.
+  {
+    const spare = budget - used - 8;
+    const useColor = !process.env.NO_COLOR && !!process.stdout.isTTY;
+    const painters = useColor
+      ? { ok: green, flag: (t) => paint(c.gold, t), off: dim, head: bold }
+      : null;
+    for (const line of renderIntegrityBlock(_integrityCache, { width: w, rows: spare, color: painters })) emit(`  ${line}`);
+    if (spare >= 1) emit();
   }
 
   // (Υ Trend moved to the dedicated Trends tab [2] — every metric, with sub-views.)
