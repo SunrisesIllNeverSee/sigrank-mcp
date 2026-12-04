@@ -200,15 +200,20 @@ test("submit_verified: integrity on shows the block in dry_run, signed with the 
   }
 });
 
-test("submit_verified: integrity publish is refused until the server accepts the block; non-claude refused", async () => {
+test("submit_verified: integrity publish POSTs the signed block; non-claude refused", async () => {
   const w = world();
   try {
-    let fetched = false;
-    const fetchImpl = async () => { fetched = true; return { ok: true, status: 202, json: async () => ({}) }; };
+    let body = null;
+    const fetchImpl = async (_u, init) => { body = JSON.parse(init.body); return { ok: true, status: 202, json: async () => ({ status: "received" }) }; };
     const pub = await callTool("submit_verified", { window: "all", confirm: true, integrity: true }, subOpts(w, { fetchImpl }));
-    assert.equal(pub.status, "error");
-    assert.equal(pub.reason, "integrity_not_accepted_yet");
-    assert.equal(fetched, false, "nothing sent");
+    assert.notEqual(pub.status, "error");
+    assert.ok(body?.integrity, "block is in the POSTed body");
+    assert.equal(body.integrity.hash, INTEGRITY_HASH);
+    assert.ok(!JSON.stringify(body.integrity).includes(SECRET_SID));
+    // flag off: the POSTed body has no integrity key
+    body = null;
+    await callTool("submit_verified", { window: "all", confirm: true }, subOpts(w, { fetchImpl, force: true }));
+    assert.ok(body && !("integrity" in body));
     const other = await callTool("submit_verified", { window: "all", dry_run: true, integrity: true, platform: "codex" }, subOpts(w));
     assert.equal(other.reason, "integrity_claude_only");
   } finally {
