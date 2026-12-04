@@ -72,7 +72,8 @@ test("vendored files are byte-identical to the pinned source", () => {
     const sha = createHash("sha256").update(readFileSync(new URL(`../lib/vendor/tokenpull-integrity/${name}`, import.meta.url))).digest("hex");
     assert.equal(sha, want, name);
   }
-  assert.equal(INTEGRITY_HASH, VENDORED_SHA256["integrity.mjs"].slice(0, 16));
+  assert.match(INTEGRITY_HASH, /^[0-9a-f]{16}$/);
+  assert.equal(INTEGRITY_HASH, "59ad6ad10bd96829", "toolHash over integrity.mjs + humanlike.mjs + model");
   assert.throws(() => readFileSync(new URL("../lib/vendor/tokenpull-integrity/crossadapter.mjs", import.meta.url)), "dev-only file is not vendored");
 });
 
