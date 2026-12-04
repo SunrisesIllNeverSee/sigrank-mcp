@@ -28,7 +28,7 @@ const NOW = Date.parse("2026-12-01T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
 const SECRET_SID = "session-secret-abc123";
 
-// One session of clean turns plus two planted flaws (unknown model, impossible context).
+// One session of clean turns plus two planted flaws (malformed line, impossible context).
 function world() {
   const root = mkdtempSync(join(tmpdir(), "sig-integ-"));
   const proj = join(root, "projects", "-p");
@@ -39,7 +39,6 @@ function world() {
   let parent = null;
   for (let i = 0; i < 8; i++) {
     const ms = NOW - 2 * 864e5 + i * 60e3;
-    const flawed = i === 5;
     const bad = i === 6;
     lines.push({ type: "user", uuid: `u${i}`, parentUuid: parent, sessionId: SECRET_SID, timestamp: iso(ms - 1000), message: { role: "user", content: "private prompt text" } });
     lines.push({
@@ -47,13 +46,14 @@ function world() {
       requestId: `req_${String(i).padStart(20, "A")}`,
       message: {
         id: `msg_${String(i).padStart(20, "B")}`, role: "assistant", stop_reason: "end_turn",
-        model: flawed ? "not-a-model" : "claude-opus-5-5",
+        model: "claude-opus-5-5",
         usage: { input_tokens: 3, output_tokens: 200 + i * 50, cache_read_input_tokens: bad ? 2_000_000 : 20000 + i * 1500, cache_creation_input_tokens: 1500 },
       },
     });
     parent = `a${i}`;
   }
-  writeFileSync(join(proj, `${SECRET_SID}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const text = lines.map((l, i) => (i === 11 ? "{broken json" : JSON.stringify(l)));
+  writeFileSync(join(proj, `${SECRET_SID}.jsonl`), text.join("\n") + "\n");
   return { roots: [join(root, "projects")], dataDir: data, root };
 }
 
@@ -67,10 +67,13 @@ const mockAdapter = {
 const enrolled = { ...generateIdentity({ device_id: "1f0c9a4e-2b6d-4a1c-9e3f-7d5b2a8c4e10" }), codename: "TestOp", operator_id: "op_1" };
 const subOpts = (w, extra = {}) => ({ apiBase: "http://test.local", adapter: mockAdapter, identity: enrolled, now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir }, ...extra });
 
-test("vendored integrity.mjs is byte-identical to the pinned source", () => {
-  const sha = createHash("sha256").update(readFileSync(new URL("../lib/vendor/tokenpull-integrity.mjs", import.meta.url))).digest("hex");
-  assert.equal(sha, VENDORED_SHA256);
-  assert.equal(INTEGRITY_HASH, sha.slice(0, 16));
+test("vendored files are byte-identical to the pinned source", () => {
+  for (const [name, want] of Object.entries(VENDORED_SHA256)) {
+    const sha = createHash("sha256").update(readFileSync(new URL(`../lib/vendor/tokenpull-integrity/${name}`, import.meta.url))).digest("hex");
+    assert.equal(sha, want, name);
+  }
+  assert.equal(INTEGRITY_HASH, VENDORED_SHA256["integrity.mjs"].slice(0, 16));
+  assert.throws(() => readFileSync(new URL("../lib/vendor/tokenpull-integrity/crossadapter.mjs", import.meta.url)), "dev-only file is not vendored");
 });
 
 test("check_integrity is registered, read-only, and follows the tool conventions", () => {
@@ -91,7 +94,7 @@ test("check_integrity: per-window checks, flags caught, samples are ordinal + li
     assert.equal(r.windows.length, INTEGRITY_WINDOWS.length);
     const w7 = r.windows.find((x) => x.window === "7d");
     assert.ok(w7.flags >= 2, "planted flaws flagged");
-    assert.ok(w7.checks.record_integrity.codes.unknown_model >= 1);
+    assert.ok(w7.checks.record_integrity.codes.malformed_json >= 1);
     assert.ok(w7.checks.record_integrity.codes.context_over_limit >= 1);
     assert.match(w7.overall, /flags? across/);
     for (const c of Object.values(w7.checks)) {
@@ -100,6 +103,8 @@ test("check_integrity: per-window checks, flags caught, samples are ordinal + li
     // nothing private in the output
     const text = JSON.stringify(r);
     assert.ok(!text.includes(SECRET_SID) && !text.includes("private prompt text") && !text.includes(w.root));
+    assert.ok(!/ingerprint/.test(text), "request-set fingerprints stay out of check_integrity");
+    assert.ok("human_likelihood" in w7.checks && "double_counting" in w7.checks);
     // single window
     const one = await callTool("check_integrity", { window: "7d" }, { now: NOW, integrity: { roots: w.roots, dataDir: w.dataDir } });
     assert.equal(one.windows.length, 1);
@@ -138,6 +143,8 @@ test("integrityBlock: scores and counts only, exact shape", async () => {
     }
     const text = JSON.stringify(b);
     assert.ok(!/"(sample|file|line|sid|path)"/.test(text));
+    assert.ok(!/ingerprint|dayFingerprints|requestsCopied|distribution|calibration/.test(text), "counts/scores/codes only");
+    assert.ok("human_likelihood" in b.checks && "double_counting" in b.checks);
     assert.ok(!text.includes(SECRET_SID) && !text.includes(w.root));
     // source_agreement had no collector rows: reported as not run, not as zero flags
     assert.equal(b.checks.source_agreement.flags, null);
