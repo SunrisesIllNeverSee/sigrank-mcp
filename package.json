@@ -2,7 +2,7 @@
   "name": "sigrank",
   "version": "1.0.54",
   "author": "SunrisesIllNeverSee (https://github.com/SunrisesIllNeverSee)",
-  "description": "SigRank measures observable AI-operator token-cascade efficiency: Yield, Leverage, Velocity, 10xDEV.",
+  "description": "Quantify AI user performance and diagnose operating patterns through token telemetry.",
   "mcpName": "io.github.SunrisesIllNeverSee/sigrank-mcp",
   "type": "module",
   "license": "MIT",
@@ -78,7 +78,16 @@
     "yield-cascade",
     "sigrank",
     "agent-tools",
-    "on-device"
+    "on-device",
+    "ai-performance",
+    "ai-user-performance",
+    "ai-usage-analytics",
+    "ai-operator",
+    "ai-benchmarking",
+    "ai-observability",
+    "token-tracker",
+    "codex",
+    "claude-code"
   ],
   "dependencies": {
     "token-cascade": "0.2.1",

@@ -9,7 +9,7 @@ repo:
   lifecycle: active
   repo_id: sigrank_mcp
   family: sigrank
-  purpose: SigRank MCP — AI operator evaluation and token cascade efficiency tools. The yield cascade + live leaderboard as MCP tools any agent can call. On-device token scanner + tabbed TUI dashboard.
+  purpose: SigRank — AI User Performance & Usage Analytics. Quantify AI user performance and diagnose operating patterns through token telemetry.
 
 structure:
   profile: library

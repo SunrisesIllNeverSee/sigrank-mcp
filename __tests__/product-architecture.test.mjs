@@ -31,3 +31,13 @@ test("MCP Registry description stays within the publisher limit", () => {
   const registryManifest = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
   assert.ok(registryManifest.description.length <= 100);
 });
+
+
+test("public package and registry descriptions remain aligned", () => {
+  const registry = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const glama = JSON.parse(readFileSync(new URL("../glama.json", import.meta.url), "utf8"));
+  assert.equal(registry.description, pkg.description);
+  assert.equal(registry.title, glama.displayName);
+  assert.ok(registry.description.length <= 100);
+});

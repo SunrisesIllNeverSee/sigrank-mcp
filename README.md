@@ -1,6 +1,8 @@
-# SigRank CLI & MCP
+# SigRank — AI User Performance & Usage Analytics
 
-Read your local AI usage, inspect the token cascade, and optionally publish a signed snapshot to the [SigRank leaderboard on SignalAF](https://signalaf.com).
+Quantify AI user performance and diagnose operating patterns through token telemetry.
+
+Analyze supported local AI session metadata or supplied token counts, establish usage baselines, compare operating patterns, simulate changes, and optionally publish a signed snapshot to the [SigRank leaderboard on SignalAF](https://signalaf.com).
 
 ```bash
 npx sigrank
@@ -126,7 +128,7 @@ SNR       = output / (input + output)
 10xDEV    = log₁₀(Leverage)
 ```
 
-This package distributes the **Upsilon** measurement engine through the `sigrank` CLI/MCP compatibility command. **SigRank** is the public leaderboard and proof surface on **SignalAF**. **TTEOP** defines the protocol semantics; **MO§ES™** is the governance framework.
+SigRank uses Token Cascade metrics to characterize operating patterns. For the underlying measurement implementation, wire compatibility, and protocol authority, see the technical references below. The existing Upsilon engine and protocol identifiers remain unchanged; the public leaderboard and proof surface are hosted on SignalAF.
 
 The implementation delegates canonical calculations through `token-cascade` to `tteop-spec`. See the [TTEOP implementation profile](./TTEOP-IMPLEMENTATION-PROFILE.md) and [protocol compatibility notes](./docs/PROTOCOL-COMPATIBILITY.md).
 

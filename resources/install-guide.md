@@ -48,7 +48,7 @@ Add to your MCP client config:
   "mcpServers": {
     "sigrank": {
       "command": "npx",
-      "args": ["sigrank"]
+      "args": ["-y", "sigrank"]
     }
   }
 }

@@ -104,7 +104,7 @@ function buildServer() {
     {
       name: "check-my-efficiency",
       description:
-        "Use Upsilon to pull local token telemetry and compute Yield, then compare the result against the SigRank public leaderboard. Shows your class tier (ARCH+ to IGNITER) and where you rank.",
+        "Use SigRank to read local token telemetry and compare operating metrics against the public leaderboard. Shows class tier and relative rank where available.",
       arguments: [],
     },
     {
@@ -191,7 +191,7 @@ function buildServer() {
   const RESOURCES = [
     {
       uri: "sigrank://scoring-formula",
-      name: "Upsilon Measurement Formula",
+      name: "SigRank Measurement Formula",
       description:
         "The yield cascade formula and all derived metrics: Υ (Yield = Cache Reads × Output / Input²), SNR (signal-to-noise), Leverage (Cr/I), Velocity (O/I), 10xDEV score, and class tier thresholds (8-tier experience ladder, see class-tiers.md).",
       mimeType: "text/markdown",
@@ -207,21 +207,21 @@ function buildServer() {
       uri: "sigrank://install-guide",
       name: "Quick Start Guide",
       description:
-        "Step-by-step install and first submission: npx sigrank → enroll → submit. Covers ccusage/tokscale bundled deps + token-dashboard (Nate's, github.com/nateherkai/token-dashboard), privacy model (token counts only, never prompts), and dry-run workflow.",
+        "Step-by-step install and first submission: npx sigrank → enroll → submit. Covers ccusage/tokscale bundled deps + token-dashboard (Nate's, github.com/nateherkai/token-dashboard), submission privacy and metadata, and dry-run workflow.",
       mimeType: "text/markdown",
     },
     {
       uri: "sigrank://privacy-model",
-      name: "Upsilon Privacy Model",
+      name: "SigRank Privacy Model",
       description:
-        "How Upsilon protects user privacy: runs locally, only four token counts (input, output, cacheCreate, cacheRead) leave the machine, ed25519-signed submissions, no prompt content ever transmitted.",
+        "Local analysis, optional signed submissions including token counts and metadata, and the distinction between ranked submission and optional provider-bound proxy traffic.",
       mimeType: "text/markdown",
     },
     {
       uri: "sigrank://data-policy",
       name: "Data Policy",
       description:
-        "Summary of Upsilon measurement-data governance: what is collected, what is not collected, consent requirements, and how to pause, delete, or export data.",
+        "Summary of measurement-data governance: what is collected, what is not collected, consent requirements, and how to pause, delete, or export data.",
       mimeType: "text/markdown",
     },
   ];

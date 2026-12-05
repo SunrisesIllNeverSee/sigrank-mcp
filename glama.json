@@ -1,13 +1,18 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["SunrisesIllNeverSee"],
-  "displayName": "SigRank SignalAF",
-  "description": "SigRank SignalAF on-device scanner and MCP server. Reads local AI session logs, derives the four-token cascade (Yield, Leverage, Velocity, 10xDEV), and publishes to the leaderboard at signalaf.com. 26 local tools plus live board access.",
+  "maintainers": [
+    "SunrisesIllNeverSee"
+  ],
+  "displayName": "SigRank — AI User Performance & Usage Analytics",
+  "description": "SigRank quantifies AI user performance and diagnoses operating patterns through token telemetry. Analyze supplied token counts or supported local AI session metadata, compare usage across time windows, diagnose inefficiencies, simulate changes and explore the public SignalAF leaderboard. Local-first analysis; optional signed submissions require confirmation. Measures observable token-use patterns, not task correctness or work quality.",
   "category": "developer-tools",
   "npmPackage": "sigrank",
   "buildSpec": {
     "type": "npm",
     "command": "npx",
-    "args": ["-y", "sigrank"]
+    "args": [
+      "-y",
+      "sigrank"
+    ]
   }
 }
