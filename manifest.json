@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "sigrank",
   "version": "1.0.54",
-  "description": "Ranks AI coding operators by token cascade efficiency (Yield = cache_read \u00d7 output / input\u00b2). 26 tools including SigRank Standard record, Tokenpull Integrity checks (check_integrity), yield calculation, local token usage pulls, signed submission, and tokscale-powered analytics (market share, developer profiles, model trends, cost analysis, device profiles, MCP usage, competitive intelligence). Privacy-first: runs locally, only four token counts leave the machine.",
+  "description": "SigRank quantifies AI user performance and diagnoses operating patterns through token telemetry. Analyze supplied token counts or supported local AI session metadata, compare usage across time windows, diagnose inefficiencies, simulate changes and explore the public SignalAF leaderboard. Local-first analysis; optional signed submissions require confirmation. Measures observable token-use patterns, not task correctness or work quality.",
   "author": {
     "name": "SunrisesIllNeverSee",
     "url": "https://github.com/SunrisesIllNeverSee"

@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.SunrisesIllNeverSee/sigrank-mcp",
-  "description": "SigRank measures observable AI-operator token-cascade efficiency: Yield, Leverage, Velocity, 10xDEV.",
-  "title": "SigRank SignalAF \u2014 AI Operator Cascade & Leaderboard",
+  "description": "Quantify AI user performance and diagnose operating patterns through token telemetry.",
+  "title": "SigRank — AI User Performance & Usage Analytics",
   "version": "1.0.54",
   "websiteUrl": "https://signalaf.com",
   "packages": [
@@ -32,7 +32,13 @@
         "ai-agents",
         "telemetry",
         "yield-cascade",
-        "coding-metrics"
+        "coding-metrics",
+        "ai-performance",
+        "ai-usage-analytics",
+        "ai-operator",
+        "ai-benchmarking",
+        "token-telemetry",
+        "ai-observability"
       ]
     }
   }
