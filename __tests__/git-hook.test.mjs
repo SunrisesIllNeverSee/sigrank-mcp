@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,7 +28,9 @@ test("installs an executable post-commit hook with the marker", () => {
   assert.equal(readFileSync(f, "utf8"), HOOK_SCRIPT);
   assert.ok(statSync(f).mode & 0o100);
   assert.ok(HOOK_SCRIPT.includes(MARKER));
-  assert.ok(HOOK_SCRIPT.includes("npx -y sigrank status --quiet"));
+  assert.ok(HOOK_SCRIPT.includes("command -v sigrank"));
+  assert.ok(HOOK_SCRIPT.includes("npx --no-install sigrank status --quiet"));
+  assert.ok(!HOOK_SCRIPT.includes("npx -y") && !HOOK_SCRIPT.includes("status --quiet >/dev/null"));
   assert.ok(HOOK_SCRIPT.includes("|| true") && HOOK_SCRIPT.trimEnd().endsWith("exit 0"));
 });
 
@@ -109,4 +111,29 @@ test("an installed hook does not fail a git commit", () => {
   const env = { ...process.env, PATH: "/usr/bin:/bin" }; // npx absent -> hook must still succeed
   execFileSync("git", ["add", "f"], { cwd: d, env });
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: d, env });
+});
+
+test("hook output reaches the commit's terminal (stub sigrank on PATH)", () => {
+  const d = repo();
+  installGitHook({ cwd: d });
+  const bin = path.join(d, "stubbin");
+  mkdirSync(bin);
+  writeFileSync(
+    path.join(bin, "sigrank"),
+    '#!/bin/sh\necho "SigRank: thrash 3 turns"\necho "stub-stderr" >&2\nexit 7\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(d, "f"), "x");
+  const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin` };
+  execFileSync("git", ["add", "f"], { cwd: d, env });
+  const r = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+    { cwd: d, env, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0); // failing sigrank must not fail the commit
+  // git forwards a hook's stdout to the committer's terminal (via stderr)
+  const shown = `${r.stdout}${r.stderr}`;
+  assert.match(shown, /thrash 3 turns/);
+  assert.ok(!shown.includes("stub-stderr"));
 });
