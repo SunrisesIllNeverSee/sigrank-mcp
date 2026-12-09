@@ -83,7 +83,7 @@ export const WINDOWS = [
 /** Hard cap: stop walking after this many .jsonl files to prevent OOM on
  *  accidentally huge or circularly-symlinked directory trees.
  *  Override via SIGRANK_MAX_JSONL_FILES env var. */
-const MAX_JSONL_FILES = Number(process.env.SIGRANK_MAX_JSONL_FILES) || 10_000;
+export const MAX_JSONL_FILES = Number(process.env.SIGRANK_MAX_JSONL_FILES) || 10_000;
 
 /** Recursively yield every *.jsonl path under dir (any depth), sorted. Must be
  *  recursive: Claude Code stores sub-agent transcripts in `<project>/subagents/`
