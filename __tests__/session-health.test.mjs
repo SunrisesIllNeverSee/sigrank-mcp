@@ -101,3 +101,10 @@ test("null and non-array inputs do not throw", () => {
   assert.equal(H.sessionHealth(null).turns, 0);
   assert.equal(H.bloatRatio(null), null);
 });
+
+test("yieldDelta guards a bad windowSize", async () => {
+  const { yieldDelta } = await import("../analytics/session-health.mjs");
+  const turns = Array.from({ length: 9 }, () => ({ input: 100, output: 100, cacheCreate: 10, cacheRead: 1000 }));
+  for (const w of [0, -1, 2.5, "3", NaN]) assert.equal(yieldDelta(turns, w), null);
+  assert.equal(yieldDelta(turns, 20), null);
+});

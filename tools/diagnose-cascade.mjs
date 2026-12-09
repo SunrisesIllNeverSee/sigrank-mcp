@@ -11,7 +11,7 @@ import { MAX_INPUT, withParseWarnings } from "./_helpers.mjs";
 export const TOOL_DEF = {
   name: "diagnose_cascade",
   description:
-    "Analyzes your token cascade and diagnoses where you're leaking efficiency. Takes your 4 pillars (input/output/cacheCreate/cacheRead) and produces a ranked list of efficiency leaks with severity (critical/warning/info), findings, and recommendations. Checks: cache leverage (are you rereading what you wrote?), velocity (are you generating enough output per input?), SNR (is your signal drowning in noise?), cache creation ratio (are you over-committing?), input bloat (is fresh input too high?), and 10xDEV (is the full cascade compounding?). Each finding includes an estimated Υ impact. Pure local math — no network, no submission. Use this BEFORE simulate_change to understand what's wrong, then use simulate_change to test fixes. Accepts the same input formats as rank_paste (JSON or 4 whitespace numbers). Optional: pass `session` (\"latest\" or a 1-based index of recent local sessions) to add a `session_health` block built from local logs: turn counts in each state (flow, wander, thrash), the session's cache-hit rate, bloat ratio and Yield delta, the thresholds used, and one plain line per state. `window_size` (2-10, default 3) sets the turns per Yield-delta window. Without `session`, `text` is required and nothing changes. Gemini sessions are flagged `proxy: true`. Token counts and timings only; no prompt text or paths.",
+    "Analyzes your token cascade and diagnoses where you're leaking efficiency. Takes your 4 pillars (input/output/cacheCreate/cacheRead) and produces a ranked list of efficiency leaks with severity (critical/warning/info), findings, and recommendations. Checks: cache leverage (are you rereading what you wrote?), velocity (are you generating enough output per input?), SNR (is your signal drowning in noise?), cache creation ratio (are you over-committing?), input bloat (is fresh input too high?), and 10xDEV (is the full cascade compounding?). Each finding includes an estimated Υ impact. Pure local math — no network, no submission. Use this BEFORE simulate_change to understand what's wrong, then use simulate_change to test fixes. Accepts the same input formats as rank_paste (JSON or 4 whitespace numbers). Optional: pass `session` (\"latest\" or a 1-based index of recent local sessions) to add a `session_health` block built from local logs: turn counts in each state (flow, wander, thrash), the session's cache-hit rate, bloat ratio and Yield delta, the thresholds used, and one plain line per state. `window_size` (2-10, default 3) sets the turns per Yield-delta window. Without `session`, `text` is required and nothing changes. With both, `text` supplies the pillars and a warning notes any difference from the session totals. Gemini sessions are flagged `proxy: true`. Token counts and timings only; no prompt text or paths.",
   annotations: {
     title: "Diagnose cascade breakdown",
     ...ANNOTATIONS.readOnlyHint,
@@ -51,7 +51,9 @@ const hasSession = (a) => a?.session !== undefined && a?.session !== null;
 
 function parseSessionArgs(args) {
   let rank = 1;
-  const s = args.session;
+  let s = args.session;
+  // A numeric string such as "2" is coerced; anything else non-integer is rejected below.
+  if (typeof s === "string" && /^[1-9]\d*$/.test(s)) s = Number(s);
   if (s === "latest") rank = 1;
   else if (Number.isInteger(s) && s >= 1) rank = s;
   else
@@ -86,12 +88,11 @@ async function buildSessionHealth({ rank, windowSize }) {
   const recent = [...series.sessions]
     .filter((x) => x.turns.length)
     .sort((a, b) => b.turns[b.turns.length - 1].ts - a.turns[a.turns.length - 1].ts);
-  if (!recent.length) return { error: "no_sessions", detail: "No local sessions found." };
+  if (!recent.length) throw new Error("diagnose_cascade: no_sessions. No local sessions found.");
   if (rank > recent.length)
-    return {
-      error: "session_out_of_range",
-      detail: `Only ${recent.length} recent session${recent.length > 1 ? "s" : ""} found.`,
-    };
+    throw new Error(
+      `diagnose_cascade: session_out_of_range. Only ${recent.length} recent session${recent.length > 1 ? "s" : ""} found.`,
+    );
   const picked = recent[rank - 1];
   const h = SH.sessionHealth(picked, { windowSize });
   const block = {
@@ -123,7 +124,7 @@ async function buildSessionHealth({ rank, windowSize }) {
       wander_max_cache_hit_rate: SH.WANDER_MAX_CACHE_HIT,
       window_size: windowSize,
     },
-    explanations: STATE_EXPLANATIONS,
+    explanations: { ...STATE_EXPLANATIONS },
   };
   const totals = { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 };
   for (const t of picked.turns) {
@@ -135,35 +136,38 @@ async function buildSessionHealth({ rank, windowSize }) {
   return { block, totals };
 }
 
+const PILLAR_KEYS = ["input", "output", "cacheCreate", "cacheRead"];
+
 export async function handleDiagnoseCascade(args) {
   let sessionOut = null;
   if (hasSession(args)) {
-    const opts = parseSessionArgs(args);
-    sessionOut = await buildSessionHealth(opts);
-    if (sessionOut.error)
-      return {
-        status: "error",
-        reason: sessionOut.error,
-        detail: sessionOut.detail,
-      };
-    if (!args.text) args = { ...args, text: JSON.stringify(sessionOut.totals) };
+    sessionOut = await buildSessionHealth(parseSessionArgs(args));
   } else if (args?.window_size !== undefined && args?.window_size !== null) {
     throw new Error("diagnose_cascade `window_size` needs `session`.");
   }
-  if (!args?.text)
+  if (!sessionOut && !args?.text)
     throw new Error(
       "diagnose_cascade requires a non-empty `text` argument (token pillars).",
     );
-  if (typeof args.text === "string" && args.text.length > MAX_INPUT) {
-    return {
-      status: "error",
-      reason: "input_too_large",
-      detail: `text exceeds ${MAX_INPUT} chars.`,
-    };
-  }
+  if (typeof args?.text === "string" && args.text.length > MAX_INPUT)
+    throw new Error(
+      `diagnose_cascade: input_too_large. text exceeds ${MAX_INPUT} chars.`,
+    );
 
-  const p = parsePillars(args.text);
+  // When both are given, `text` wins for the cascade math; session_health still
+  // describes the session, and a warning flags any difference between the two.
+  let p;
+  let extraWarnings = [];
+  if (args?.text) {
+    p = parsePillars(args.text);
+    if (sessionOut && PILLAR_KEYS.some((k) => p[k] !== sessionOut.totals[k]))
+      extraWarnings = ["session_totals_differ_from_text: pillars come from `text`; session_health describes the session"];
+  } else {
+    p = { ...sessionOut.totals };
+  }
   const result = withParseWarnings(p, cascade(p));
+  if (extraWarnings.length)
+    result.warnings = [...(result.warnings || []), ...extraWarnings];
   const { input: i, output: o, cacheCreate: cw, cacheRead: cr } = p;
   const diagnosis = [];
 

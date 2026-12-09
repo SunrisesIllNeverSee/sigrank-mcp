@@ -101,6 +101,7 @@ const sumWindow = (turns) => {
  */
 export function yieldDelta(turns, windowSize = YIELD_WINDOW_TURNS) {
   const w = windowSize;
+  if (!Number.isInteger(w) || w < 1) return null;
   if (!Array.isArray(turns) || turns.length < 2 * w + 1) return null;
   const first = cascade(sumWindow(turns.slice(1, 1 + w))).yield;
   const last = cascade(sumWindow(turns.slice(-w))).yield;

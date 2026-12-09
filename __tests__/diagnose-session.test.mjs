@@ -82,9 +82,43 @@ test("session=latest with fixtures", async () => {
   assert.equal(r2.session_health.yield_delta, null);
   const r3 = await handleDiagnoseCascade({ session: 1, window_size: 2 });
   assert.equal(r3.session_health.yield_delta.window_size, 2);
-  const r4 = await handleDiagnoseCascade({ session: 9 });
-  assert.equal(r4.status, "error");
-  assert.equal(r4.reason, "session_out_of_range");
+  await assert.rejects(() => handleDiagnoseCascade({ session: 9 }), /session_out_of_range/);
+
+  // session-only: pillars are the session totals, finite, no parse warnings
+  assert.equal(r.pillars.output, 800 + 700 + 650 + 40 + 100 + 600 + 900);
+  assert.ok(Number.isFinite(r.cascade.yield_));
+
+  // numeric string session is coerced
+  const r5 = await handleDiagnoseCascade({ session: "2" });
+  assert.equal(r5.session_health.recent_rank, 2);
+  await assert.rejects(() => handleDiagnoseCascade({ session: "0" }), /session/);
+
+  // text + session disagree: text wins, a warning says so
+  const r6 = await handleDiagnoseCascade({ session: "latest", text: PILLARS });
+  assert.equal(r6.pillars.input, 1000);
+  assert.ok(r6.cascade.warnings.some((w) => w.startsWith("session_totals_differ_from_text")));
+  // text equal to the session totals: no warning
+  const r7 = await handleDiagnoseCascade({ session: "latest", text: JSON.stringify({ input: r.pillars.input, output: r.pillars.output, cacheCreate: r.pillars.cacheCreate, cacheRead: r.pillars.cacheRead }) });
+  assert.ok(!(r7.cascade.warnings || []).some((w) => w.startsWith("session_totals_differ_from_text")));
+});
+
+test("zero-token session and empty input do not break", async () => {
+  const home3 = join(base, "home3");
+  const proj = join(home3, ".claude", "projects", "z");
+  await mkdir(proj, { recursive: true });
+  await writeFile(join(proj, "z.jsonl"), claudeSession("zero", 0, [[0, 0, 0, 0], [0, 0, 0, 0]]));
+  const prev = process.env.HOME;
+  process.env.HOME = home3;
+  try {
+    const r = await handleDiagnoseCascade({ session: "latest" });
+    assert.deepEqual(r.pillars, { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 });
+    assert.ok(Array.isArray(r.diagnosis));
+    assert.equal(r.session_health.turns, 2);
+  } finally {
+    process.env.HOME = prev;
+  }
+  await assert.rejects(() => handleDiagnoseCascade({ text: "" }), /requires a non-empty `text`/);
+  await assert.rejects(() => handleDiagnoseCascade({ session: null }), /requires a non-empty `text`/);
 });
 
 test("invalid window_size and session are rejected", async () => {
@@ -111,6 +145,7 @@ test("Gemini sessions are flagged proxy", async () => {
     assert.equal(r.session_health.platform, "gemini");
     assert.equal(r.session_health.proxy, true);
     assert.equal(r.session_health.turns, 4);
+    for (const k of ["input", "output", "cacheCreate", "cacheRead"]) assert.ok(Number.isFinite(r.pillars[k]), k);
   } finally {
     process.env.HOME = prev;
   }
