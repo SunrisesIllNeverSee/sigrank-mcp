@@ -137,3 +137,84 @@ test("cache file holds integers only and no prompt text or paths", async () => {
 test("unsupported platform throws", async () => {
   await assert.rejects(() => turnSeries({ platform: "codex", root: tmpdir() }), /unsupported/);
 });
+
+test("stamp ignores files the claude adapter excludes (background tooling)", async () => {
+  const { base, root, cacheDir } = await setup();
+  try {
+    await writeFile(join(root, "proj", "s1.jsonl"), jsonl(claudeLog));
+    await mkdir(join(root, "claude-mem-observer"), { recursive: true });
+    const noisy = join(root, "claude-mem-observer", "o.jsonl");
+    await writeFile(noisy, jsonl(claudeLog));
+    assert.equal((await turnSeries({ platform: "claude", root, cacheDir })).cached, false);
+    await writeFile(noisy, jsonl(claudeLog) + jsonl([user("more", "ux", 30)]));
+    const again = await turnSeries({ platform: "claude", root, cacheDir });
+    assert.equal(again.cached, true);
+    assert.equal(again.files, 1);
+  } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+test("gemini: stamp and cache key follow GEMINI_DATA_DIR like the adapter", async () => {
+  const { base, root, cacheDir } = await setup();
+  const prev = process.env.GEMINI_DATA_DIR;
+  try {
+    const other = join(base, "gem");
+    await mkdir(other, { recursive: true });
+    const f = join(other, "session-x.jsonl");
+    const rec = (id) => ({ id, timestamp: T(0), usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3 } });
+    await writeFile(f, jsonl([rec("g1")]));
+    process.env.GEMINI_DATA_DIR = other;
+    const a = await turnSeries({ platform: "gemini", root, cacheDir });
+    assert.equal(a.sessions[0].turns.length, 1);
+    assert.equal((await turnSeries({ platform: "gemini", root, cacheDir })).cached, true);
+    await writeFile(f, jsonl([rec("g1"), rec("g2")]));
+    const future = new Date(Date.now() + 60_000);
+    await utimes(f, future, future);
+    const c = await turnSeries({ platform: "gemini", root, cacheDir });
+    assert.equal(c.cached, false);
+    assert.equal(c.sessions[0].turns.length, 2);
+  } finally {
+    if (prev === undefined) delete process.env.GEMINI_DATA_DIR; else process.env.GEMINI_DATA_DIR = prev;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("claude message with missing ts joins the nearest earlier turn, no phantom turn", async () => {
+  const { base, root, cacheDir } = await setup();
+  try {
+    const noTs = asst("m9", 3, [1, 1, 0, 0]);
+    delete noTs.timestamp;
+    await writeFile(join(root, "proj", "s1.jsonl"), jsonl([
+      user("p1", "u1", 0), asst("m1", 1, [10, 5, 0, 0]), noTs,
+      user("p2", "u2", 10), asst("m2", 11, [7, 9, 0, 0]),
+    ]));
+    const r = await turnSeries({ platform: "claude", root, cacheDir, cache: false });
+    const turns = r.sessions[0].turns;
+    assert.equal(turns.length, 2);
+    assert.equal(turns[0].messages, 2);
+    assert.equal(turns[1].messages, 1);
+  } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+test("malformed cache is a miss, not trusted", async () => {
+  const { base, root, cacheDir } = await setup();
+  try {
+    await writeFile(join(root, "proj", "s1.jsonl"), jsonl(claudeLog));
+    const good = await turnSeries({ platform: "claude", root, cacheDir });
+    const [name] = await readdir(cacheDir);
+    const file = join(cacheDir, name);
+    const c = JSON.parse(await readFile(file, "utf8"));
+    for (const bad of [
+      { ...c, sessions: [{ session: 1, turns: [{ index: 0 }] }] },
+      { ...c, sessions: [{ session: 1, turns: [{ ...c.sessions[0].turns[0], input: 1.5 }] }] },
+      { ...c, sessions: "nope" },
+      { ...c, stamp: "x" },
+    ]) {
+      await writeFile(file, JSON.stringify(bad));
+      const r = await turnSeries({ platform: "claude", root, cacheDir });
+      assert.equal(r.cached, false);
+      assert.deepEqual(r.sessions, good.sessions);
+    }
+    await writeFile(file, "{not json");
+    assert.equal((await turnSeries({ platform: "claude", root, cacheDir })).cached, false);
+  } finally { await rm(base, { recursive: true, force: true }); }
+});

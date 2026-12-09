@@ -153,7 +153,7 @@ export function devinTimeoutMs(env = process.env) {
 
 // ── Env-var helper ────────────────────────────────────────────────────────────
 /** Resolve roots from env var or default. Supports comma-separated list. */
-function roots(envVar, defaultPath) {
+export function roots(envVar, defaultPath) {
   const v = process.env[envVar];
   if (v)
     return v

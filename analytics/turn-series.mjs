@@ -19,36 +19,56 @@
  * Privacy: the series and the cache hold integers only (token counts, timestamps,
  * counts). No prompt text, command text or file paths. Sessions are identified by
  * a 32-bit FNV-1a hash of the session id so consumers can group without ids being
- * stored. The cache file is named by a hash of (platform, root); a `stamp` integer
- * hashes every source file's relative path, mtime and size, so any changed, added
- * or removed file invalidates it.
+ * stored. The session id is a 32-bit hash and is NOT guaranteed unique (two ids
+ * can collide); use it for grouping only. The cache file is named by a 48-bit hash
+ * of (platform, effective roots); a 48-bit `stamp` hashes every source file's
+ * relative path, mtime and size, so any changed, added or removed file invalidates
+ * it. The stamp walks exactly the files the adapter reads (same effective roots,
+ * same tooling exclusion, same file cap).
  */
 
 import { readFile, stat, mkdir, writeFile, rename } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { claudeAdapter } from "../adapters/tokenpull.mjs";
-import { geminiAdapter, walkFiles } from "../adapters/index.mjs";
+import { claudeAdapter, EXCLUDE_TOOLING, MAX_JSONL_FILES } from "../adapters/tokenpull.mjs";
+import { geminiAdapter, walkFiles, roots as adapterRoots } from "../adapters/index.mjs";
 
 export const TURN_SERIES_CACHE_VERSION = 1;
 
 const SUPPORTED = {
-  claude: { adapter: claudeAdapter, pred: (n) => n.endsWith(".jsonl") },
+  claude: {
+    adapter: claudeAdapter,
+    pred: (n) => n.endsWith(".jsonl"),
+    max: MAX_JSONL_FILES,
+    // claudeAdapter reads exactly one root; EXCLUDE_TOOLING is applied to the relative path.
+    roots: (root) => [root],
+    skip: (rel) => EXCLUDE_TOOLING.test(rel),
+  },
   gemini: {
     adapter: geminiAdapter,
     pred: (n) => n.endsWith(".json") || n.endsWith(".jsonl"),
+    max: 10_000, // walkFiles default, as used by geminiAdapter
+    // geminiAdapter: GEMINI_DATA_DIR (comma list) overrides the root.
+    roots: (root) => adapterRoots("GEMINI_DATA_DIR", root),
+    skip: () => false,
   },
 };
 
 /** 32-bit FNV-1a of a string, as a non-negative integer. */
-export function fnv1a(str) {
-  let h = 0x811c9dc5;
+export function fnv1a(str, seed = 0x811c9dc5) {
+  let h = seed >>> 0;
   const s = String(str);
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/** 48-bit hash (two seeded FNV-1a halves), a safe integer. Used for stamp and cache name. */
+export function hash48(str) {
+  return (fnv1a(str, 0x9e3779b1) & 0xffff) * 2 ** 32 + fnv1a(str);
 }
 
 const toMs = (ts) => {
@@ -59,19 +79,25 @@ const toMs = (ts) => {
 /** Default cache directory (~/.sigrank-mcp). Tests pass their own. */
 export const defaultCacheDir = () => join(homedir(), ".sigrank-mcp");
 
-/** Integer fingerprint of the source files: relative path, mtime and size of each. */
-async function sourceStamp(root, pred) {
+/** Integer fingerprint of the source files the adapter reads: path, mtime and size of each. */
+async function sourceStamp(spec, rootList) {
   const parts = [];
-  for await (const p of walkFiles(root, pred)) {
-    try {
-      const s = await stat(p);
-      parts.push(`${p.slice(root.length)}|${Math.trunc(s.mtimeMs)}|${s.size}`);
-    } catch {
-      /* vanished mid-walk: leave it out; the next stamp will differ */
+  for (let i = 0; i < rootList.length; i++) {
+    const root = rootList[i];
+    const counter = { n: 0 };
+    for await (const p of walkFiles(root, spec.pred, counter, spec.max)) {
+      const rel = p.startsWith(root) ? p.slice(root.length + 1) : p;
+      if (spec.skip(rel)) continue;
+      try {
+        const s = await stat(p);
+        parts.push(`${i}|${rel}|${Math.trunc(s.mtimeMs)}|${s.size}`);
+      } catch {
+        /* vanished mid-walk: leave it out; the next stamp will differ */
+      }
     }
   }
   parts.sort();
-  return { stamp: fnv1a(parts.join("\n")), files: parts.length };
+  return { stamp: hash48(parts.join("\n")), files: parts.length };
 }
 
 // Same dedup rule as tokenpull(): final snapshot wins; no-id records stay distinct.
@@ -119,9 +145,23 @@ async function buildSessions(platform, root) {
   };
 
   if (platform === "claude") {
-    for (const m of msgs) push(m.sid || "", { kind: 1, ts: toMs(m.ts), m });
+    // A missing or invalid ts keeps its place: it takes the previous record's time
+    // (adapter order) instead of 0, so it joins the nearest earlier turn.
+    const lastMsg = new Map();
+    for (const m of msgs) {
+      const sid = m.sid || "";
+      let ts = toMs(m.ts);
+      if (!ts) ts = lastMsg.get(sid) || 0;
+      else lastMsg.set(sid, ts);
+      push(sid, { kind: 1, ts, m });
+    }
+    const lastPrompt = new Map();
     for await (const p of adapter.prompts(root)) {
-      push(p.sid || "", { kind: 0, ts: toMs(p.ts) });
+      const sid = p.sid || "";
+      let ts = toMs(p.ts);
+      if (!ts) ts = lastPrompt.get(sid) || 0;
+      else lastPrompt.set(sid, ts);
+      push(sid, { kind: 0, ts });
     }
   } else {
     // No prompt records: one turn per billed record, one session per source file.
@@ -159,13 +199,23 @@ async function buildSessions(platform, root) {
   return sessions;
 }
 
-const cacheFile = (dir, platform, root) =>
-  join(dir, `turn-series-${platform}-${fnv1a(root).toString(16)}.json`);
+const cacheFile = (dir, platform, rootList) =>
+  join(dir, `turn-series-${platform}-${hash48(rootList.join("\n")).toString(16)}.json`);
+
+const TURN_FIELDS = ["index", "ts", "input", "output", "cacheRead", "cacheCreate", "messages"];
+const isInt = (v) => Number.isSafeInteger(v);
+const validSessions = (ss) =>
+  Array.isArray(ss) &&
+  ss.every(
+    (s) =>
+      s && isInt(s.session) && Array.isArray(s.turns) &&
+      s.turns.every((t) => t && TURN_FIELDS.every((k) => isInt(t[k]))),
+  );
 
 async function readCache(file) {
   try {
     const c = JSON.parse(await readFile(file, "utf8"));
-    return c && c.v === TURN_SERIES_CACHE_VERSION && Array.isArray(c.sessions) ? c : null;
+    return c && c.v === TURN_SERIES_CACHE_VERSION && isInt(c.stamp) && validSessions(c.sessions) ? c : null;
   } catch {
     return null;
   }
@@ -174,7 +224,7 @@ async function readCache(file) {
 async function writeCache(dir, file, data) {
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.tmp`;
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     await writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
     await rename(tmp, file);
   } catch {
@@ -195,10 +245,11 @@ export async function turnSeries({ platform = "claude", root, cacheDir, cache = 
   if (!spec) throw new Error(`turnSeries: unsupported platform "${platform}" (claude, gemini)`);
   const r = root || spec.adapter.defaultRoot();
   const proxy = platform !== "claude";
-  const { stamp, files } = await sourceStamp(r, spec.pred);
+  const rootList = spec.roots(r);
+  const { stamp, files } = await sourceStamp(spec, rootList);
 
   const dir = cacheDir || defaultCacheDir();
-  const file = cacheFile(dir, platform, r);
+  const file = cacheFile(dir, platform, rootList);
   if (cache) {
     const hit = await readCache(file);
     if (hit && hit.stamp === stamp) {
