@@ -210,6 +210,8 @@ Local session data from Claude Code, Codex, Devin CLI, Amp, Kimi, pi-agent, oh-m
 
 Υ Yield = cache_read × output ÷ input², which is Leverage × Velocity, where Leverage = cache_read ÷ input and Velocity = output ÷ input. When input is 0, Yield (like Leverage and Velocity) is undefined and is reported as null rather than as a number. It is computed from token counts and describes reuse patterns, not work quality.
 
+The full scoring method is on [signalaf.com/methodology](https://signalaf.com/methodology). To try the formula on your own numbers, use the [Yield calculator](https://signalaf.com/tools/yield-calculator). For what the token pillars mean, see [token telemetry](https://signalaf.com/token-telemetry), and for Claude Code specifically, [Claude Code usage](https://signalaf.com/claude-code-usage).
+
 ## Development
 
 ```bash
