@@ -1,6 +1,6 @@
 {
   "name": "sigrank",
-  "version": "1.0.54",
+  "version": "1.0.55",
   "author": "SunrisesIllNeverSee (https://github.com/SunrisesIllNeverSee)",
   "description": "Quantify AI user performance and diagnose operating patterns through token telemetry.",
   "mcpName": "io.github.SunrisesIllNeverSee/sigrank-mcp",
