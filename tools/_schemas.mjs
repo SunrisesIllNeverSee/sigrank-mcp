@@ -471,6 +471,77 @@ export const DIAGNOSE_OUTPUT = {
         },
       },
     },
+    session_health: {
+      type: "object",
+      description:
+        "Present only when `session` was passed. Per-session health from local logs: token counts and timings only, no text, paths or session ids beyond a hashed integer.",
+      properties: {
+        platform: { type: "string", enum: ["claude", "gemini"] },
+        proxy: {
+          type: "boolean",
+          description:
+            "True for Gemini: it records no prompt boundaries, so each billed record counts as one turn (a proxy).",
+        },
+        session: {
+          type: "integer",
+          description: "Hashed session integer (grouping only, not unique).",
+        },
+        recent_rank: {
+          type: "integer",
+          description: "1-based position among recent sessions (1 = latest).",
+        },
+        sessions_available: { type: "integer" },
+        turns: { type: "integer" },
+        states: {
+          type: "object",
+          description: "Turn counts per state.",
+          properties: {
+            flow: { type: "integer" },
+            wander: { type: "integer" },
+            thrash: { type: "integer" },
+          },
+        },
+        cache_hit_rate: {
+          type: ["number", "null"],
+          description: "cacheRead / (cacheRead + input) across the session.",
+        },
+        bloat_ratio: {
+          type: ["number", "null"],
+          description: "Mean fractional context growth per turn.",
+        },
+        yield_delta: {
+          type: ["object", "null"],
+          description:
+            "Yield of the last window minus the first window (null when the session is too short).",
+          properties: {
+            first: { type: "number" },
+            last: { type: "number" },
+            delta: { type: "number" },
+            window_size: { type: "integer" },
+          },
+        },
+        thresholds: {
+          type: "object",
+          description: "The cut-offs the states were decided with.",
+          properties: {
+            thrash_max_output_tokens: { type: "integer" },
+            thrash_min_context_tokens: { type: "integer" },
+            wander_min_fresh_per_output: { type: "number" },
+            wander_max_cache_hit_rate: { type: "number" },
+            window_size: { type: "integer" },
+          },
+        },
+        explanations: {
+          type: "object",
+          description: "One plain line per state.",
+          properties: {
+            flow: { type: "string" },
+            wander: { type: "string" },
+            thrash: { type: "string" },
+          },
+        },
+      },
+    },
     summary: {
       type: "string",
       description: "One-line summary of the operator's cascade health",
