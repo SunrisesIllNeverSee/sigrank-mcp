@@ -8,18 +8,17 @@
  * Turns from turn-series are prompt-level (one user prompt plus the assistant
  * messages that answer it), so each turn aggregates several API calls.
  *
- * The state labels are pending naming approval. They live in STATES below and
- * nowhere else, so a rename is a one-line change; the internal keys (steady /
- * wandering / stuck) stay stable. Note that "drift" collides with the existing
- * "Drift Ratio" name.
+ * The state labels (flow / wander / thrash) are approved names. They live in
+ * STATES below and nowhere else, so a rename is a one-line change; the internal
+ * keys (steady / wandering / stuck) stay stable.
  *
  * Yield is never recomputed here: it comes from cascade() in analytics/cascade.mjs.
  */
 
 import { cascade } from "./cascade.mjs";
 
-/** Labels pending naming approval. Keys are stable; values are the display labels. */
-export const STATES = Object.freeze({ steady: "flow", wandering: "drift", stuck: "thrash" });
+/** Approved display labels. Keys are stable internal keys. */
+export const STATES = Object.freeze({ steady: "flow", wandering: "wander", stuck: "thrash" });
 
 // ── Thresholds ────────────────────────────────────────────────────────────────
 // calibrated on local Claude Code logs, 2026-12-09: ~5% stuck, ~12% wandering; Gemini uncalibrated (no local logs)

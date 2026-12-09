@@ -9,6 +9,7 @@ const turn = (input, output, cacheCreate, cacheRead) => ({ input, output, cacheC
 test("STATES is a single frozen map with stable keys", () => {
   assert.deepEqual(Object.keys(H.STATES), ["steady", "wandering", "stuck"]);
   assert.ok(Object.isFrozen(H.STATES));
+  assert.deepEqual(Object.values(H.STATES), ["flow", "wander", "thrash"]);
 });
 
 test("steady turn: good cache, real output", () => {
