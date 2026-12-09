@@ -67,3 +67,14 @@ test("plain: summary with a session, message without logs, no prompt text", asyn
   assert.equal(none.status, 0);
   assert.match(none.stdout, /no local session logs/);
 });
+
+test("quiet --hook: empty when healthy, systemMessage JSON when thrash, exit 0", async () => {
+  const ok = run(await home({ "a.jsonl": session("s", healthy) }), ["status", "--quiet", "--hook"]);
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout, "");
+  const bad = run(await home({ "a.jsonl": session("s", thrashing) }), ["status", "--quiet", "--hook"]);
+  assert.equal(bad.status, 0);
+  const j = JSON.parse(bad.stdout);
+  assert.deepEqual(Object.keys(j), ["systemMessage"]);
+  assert.match(j.systemMessage, /thrash/);
+});

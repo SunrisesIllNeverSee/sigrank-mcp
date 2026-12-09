@@ -124,7 +124,7 @@ Claude Code Stop hook, in `.claude/settings.json`:
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "npx -y sigrank status --quiet" }
+          { "type": "command", "command": "npx -y sigrank status --quiet --hook" }
         ]
       }
     ]
@@ -132,11 +132,13 @@ Claude Code Stop hook, in `.claude/settings.json`:
 }
 ```
 
-Statusline one-liner (shows nothing while the session is healthy):
+`--hook` prints the line as a `{"systemMessage": "..."}` JSON object, which Claude Code shows to you; a Stop hook's plain stdout is not shown. Without `--hook`, the plain line is printed.
+
+Statusline one-liner (shows nothing while the session is healthy). The statusline command runs on every refresh and `status` reads your local session logs each time, so install globally (`npm i -g sigrank`) instead of using `npx`, which re-resolves the package on every run. Claude Code passes session JSON on stdin; `status` ignores it.
 
 ```json
 {
-  "statusLine": { "type": "command", "command": "npx -y sigrank status --quiet" }
+  "statusLine": { "type": "command", "command": "sigrank status --quiet" }
 }
 ```
 
