@@ -154,7 +154,7 @@ They answer different questions. ccusage reads local usage logs and reports toke
 
 ### Which tools does it read?
 
-Local session data from Claude Code, Codex, Devin CLI, Amp, Kimi, pi-agent, oh-my-pi, OpenClaw, Droid, Codebuff, Hermes, Kilo, Qwen, Goose, Gemini CLI and GitHub Copilot CLI, plus the opt-in local proxy and a user-supplied JSON file. Antigravity, Grok, Z Code, Cline and DSH are read through the bundled ccusage reader. Copilot CLI only writes usable logs if `COPILOT_OTEL_ENABLED=true` and `COPILOT_OTEL_EXPORTER_TYPE=file` are set before the session starts. Codex, Qwen, Gemini CLI and Goose do not expose every pillar, so some of their values are estimated. See the [adapter reference](./docs/CLI-MCP-REFERENCE.md#platform-adapters) for paths and limits.
+Local session data from Claude Code, Codex, Devin CLI, Amp, Kimi, pi-agent, oh-my-pi, OpenClaw, Droid, Codebuff, Hermes, Kilo, Qwen, Goose, Gemini CLI and GitHub Copilot CLI, plus the opt-in local proxy and a user-supplied JSON file. The `antigravity`, `grok`, `zcode`, `cline` and `dsh` platforms are read through the bundled ccusage reader. Copilot CLI only writes usable logs if `COPILOT_OTEL_ENABLED=true` and `COPILOT_OTEL_EXPORTER_TYPE=file` are set before the session starts. Codex, Qwen, Gemini CLI and Goose do not expose every pillar, so some of their values are estimated. See the [adapter reference](./docs/CLI-MCP-REFERENCE.md#platform-adapters) for paths and limits.
 
 ### What is Υ Yield?
 
