@@ -107,8 +107,40 @@ For the full list, arguments, and adapter paths, see the [CLI and MCP reference]
 | `sigrank enroll` | Bind a device using a connect code |
 | `sigrank submit --dry-run` | Inspect a signed submission without sending it |
 | `sigrank submit` | Publish a verified submission |
+| `sigrank status` | Summarize your latest local session (state counts, cache-hit rate, Yield delta) |
+| `sigrank status --quiet` | Print one line only if the latest turn is thrashing; otherwise silent, always exit 0 |
 | `sigrank proxy` | Start the optional loopback usage proxy |
 | `sigrank --help` | Show the current command reference |
+
+### Session alerts: Stop hook and statusline
+
+`sigrank status --quiet` reads your most recent local session and stays silent unless its latest turn is in the `thrash` state (very little output on a heavy context). Then it prints one plain line. It always exits 0, including with no logs, and uses token counts only.
+
+Claude Code Stop hook, in `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "npx -y sigrank status --quiet" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Statusline one-liner (shows nothing while the session is healthy):
+
+```json
+{
+  "statusLine": { "type": "command", "command": "npx -y sigrank status --quiet" }
+}
+```
+
+Set `NO_COLOR=1` for plain text; the output has no color codes. Use `sigrank status` for the full summary.
 
 ### Optional usage proxy
 
