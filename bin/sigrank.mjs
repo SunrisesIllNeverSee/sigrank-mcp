@@ -164,6 +164,9 @@ if (cmd === "standard") {
 } else if (cmd === "summary") {
   const { runSummary } = await import("../presentation/summary.mjs");
   process.exitCode = await runSummary(args.slice(1));
+} else if (cmd === "hook") {
+  const { runHook } = await import("../lib/git-hook.mjs");
+  process.exitCode = runHook(args.slice(1));
 } else {
   await import("../index.mjs");
 }
