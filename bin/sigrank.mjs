@@ -149,6 +149,13 @@ async function exportStandardRecord() {
 
 if (cmd === "standard") {
   await printStandard();
+} else if (cmd === "status") {
+  try {
+    await (await import("../lib/status.mjs")).runStatus(args);
+  } catch {
+    if (!args.includes("--quiet")) process.stdout.write("SigRank status: unavailable.\n");
+    process.exitCode = 0;
+  }
 } else if (cmd === "export" && args.includes("--standard")) {
   exportStandardRecord().catch((err) => {
     process.stderr.write(`[sigrank] ${err?.message || err}\n`);
