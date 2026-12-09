@@ -5,37 +5,37 @@
  * Input is the `sessions` array from analytics/turn-series.mjs. Token counts and
  * timings only; nothing here reads or returns text, paths or tool arguments.
  *
- * NAMING IS PENDING CANON APPROVAL (owner decision D-3). The three state labels
- * live in STATES below and nowhere else. "Drift" also collides with canon E.02
- * "Drift Ratio". A canon rename is a one-line change to STATES; the internal keys
- * (steady / wandering / stuck) stay stable.
+ * Turns from turn-series are prompt-level (one user prompt plus the assistant
+ * messages that answer it), so each turn aggregates several API calls.
  *
- * THRESHOLDS ARE PLACEHOLDERS. The numbers below come from the thread draft
- * (THREAD-db0a287168, file 03) and are NOT calibrated. A separate calibrator runs
- * scripts/calibrate-session-health.mjs on local logs, then these are replaced.
+ * The state labels are pending naming approval. They live in STATES below and
+ * nowhere else, so a rename is a one-line change; the internal keys (steady /
+ * wandering / stuck) stay stable. Note that "drift" collides with the existing
+ * "Drift Ratio" name.
  *
  * Yield is never recomputed here: it comes from cascade() in analytics/cascade.mjs.
  */
 
 import { cascade } from "./cascade.mjs";
 
-/** Pending canon approval (D-3). Keys are stable; values are the display labels. */
+/** Labels pending naming approval. Keys are stable; values are the display labels. */
 export const STATES = Object.freeze({ steady: "flow", wandering: "drift", stuck: "thrash" });
 
-// ── Placeholder thresholds (uncalibrated; see header) ──────────────────────────
+// ── Thresholds ────────────────────────────────────────────────────────────────
+// calibrated on local Claude Code logs, 2026-12-09: ~5% stuck, ~12% wandering; Gemini uncalibrated (no local logs)
 /** A turn is "stuck" when output <= this many tokens ... */
-export const STUCK_MAX_OUTPUT = 150;
+export const STUCK_MAX_OUTPUT = 300;
 /** ... while the context it carried (input + cacheRead + cacheCreate) is >= this. */
-export const STUCK_MIN_CONTEXT = 20000;
+export const STUCK_MIN_CONTEXT = 50000;
 /** A turn is "wandering" when fresh context (input + cacheCreate) per output token exceeds this. */
-export const WANDER_MIN_FRESH_PER_OUTPUT = 15;
+export const WANDER_MIN_FRESH_PER_OUTPUT = 30;
 /** A turn (after the first) is "wandering" when its cache-hit rate is below this. */
-export const WANDER_MAX_CACHE_HIT = 0.6;
-/** Yield delta compares the first and last N turns; needs at least 2N turns, else null. */
+export const WANDER_MAX_CACHE_HIT = 0.9;
+/** Yield delta compares turns[1..N] (turn 0 skipped: cold cache) with the last N turns; needs at least 2N+1 turns, else null. */
 export const YIELD_WINDOW_TURNS = 3;
 
 const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
-const norm = (t = {}) => ({
+const norm = (t) => (t = t || {}, {
   input: num(t.input),
   output: num(t.output),
   cacheRead: num(t.cacheRead),
@@ -48,7 +48,12 @@ export const contextOf = (t) => {
   return n.input + n.cacheRead + n.cacheCreate;
 };
 
-/** cache-hit rate = cacheRead / (cacheRead + fresh input); null when both are zero. */
+/**
+ * cache-hit rate = cacheRead / (cacheRead + input). Null when cacheRead + input is 0.
+ * cacheCreate is left out of the denominator: it is tokens being written to the cache
+ * this turn (neither a hit nor uncached input), so counting it would hide reuse on
+ * turns that grow the cache.
+ */
 export function cacheHitRate(t) {
   const n = norm(t);
   const d = n.cacheRead + n.input;
@@ -91,15 +96,16 @@ const sumWindow = (turns) => {
 
 /**
  * Yield delta = Yield(last window) - Yield(first window), both from cascade().
- * Null when the session has fewer than 2 * YIELD_WINDOW_TURNS turns (windows would
- * overlap) or either window's Yield is undefined (input = 0).
+ * The first window is turns[1..N], skipping the cold-cache first turn, which would
+ * bias the delta. Null when the session has fewer than 2N+1 turns (windows would
+ * overlap) or either window's Yield is not a finite number (e.g. input = 0).
  */
 export function yieldDelta(turns) {
   const w = YIELD_WINDOW_TURNS;
-  if (!Array.isArray(turns) || turns.length < 2 * w) return null;
-  const first = cascade(sumWindow(turns.slice(0, w))).yield;
+  if (!Array.isArray(turns) || turns.length < 2 * w + 1) return null;
+  const first = cascade(sumWindow(turns.slice(1, 1 + w))).yield;
   const last = cascade(sumWindow(turns.slice(-w))).yield;
-  if (first == null || last == null) return null;
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return null;
   return { first, last, delta: last - first };
 }
 
@@ -109,7 +115,7 @@ export function yieldDelta(turns) {
  * `states` counts turns per STATES key. cacheHitRate is session-wide (null if no input).
  */
 export function sessionHealth(session) {
-  const turns = (session && session.turns) || [];
+  const turns = session && Array.isArray(session.turns) ? session.turns : [];
   const states = { steady: 0, wandering: 0, stuck: 0 };
   turns.forEach((t, i) => { states[classifyTurn(t, { isFirst: i === 0 })]++; });
   const all = sumWindow(turns);

@@ -20,7 +20,17 @@ const pct = (arr, p) => {
 };
 const dist = (arr) => ({ n: arr.length, p10: pct(arr, 10), p25: pct(arr, 25), p50: pct(arr, 50), p75: pct(arr, 75), p90: pct(arr, 90), p99: pct(arr, 99) });
 
-const ts = await turnSeries({ platform, cache: false });
+let ts;
+try {
+  ts = await turnSeries({ platform, cache: false });
+} catch (e) {
+  console.error(`calibrate-session-health: could not read ${platform} logs (${e && e.message ? e.message : "error"}).`);
+  process.exit(1);
+}
+if (!ts || !Array.isArray(ts.sessions) || ts.sessions.length === 0) {
+  console.error(`calibrate-session-health: no ${platform} sessions found; nothing to report.`);
+  process.exit(1);
+}
 const health = H.sessionsHealth(ts.sessions);
 const finite = (xs) => xs.filter((x) => Number.isFinite(x));
 const stateTotals = { steady: 0, wandering: 0, stuck: 0 };

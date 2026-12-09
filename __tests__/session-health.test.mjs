@@ -16,7 +16,7 @@ test("steady turn: good cache, real output", () => {
 });
 
 test("wandering turn: heavy fresh context per output token", () => {
-  assert.equal(H.classifyTurn(turn(5000, 400, 3000, 100000)), "wandering");
+  assert.equal(H.classifyTurn(turn(5000, 100, 0, 20000)), "wandering");
 });
 
 test("wandering turn: cache hit collapses after the first turn, not on the first", () => {
@@ -66,7 +66,7 @@ test("yield delta comes from cascade() on first vs last window", () => {
   const w = H.YIELD_WINDOW_TURNS;
   const early = turn(100, 500, 0, 1000);
   const late = turn(400, 100, 0, 1000);
-  const turns = [...Array(w).fill(early), turn(1, 1, 0, 0), ...Array(w).fill(late)];
+  const turns = [turn(9999, 1, 0, 0), ...Array(w).fill(early), turn(1, 1, 0, 0), ...Array(w).fill(late)];
   const sum = (t) => ({ input: t.input * w, output: t.output * w, cacheCreate: 0, cacheRead: t.cacheRead * w });
   const first = cascade(sum(early)).yield;
   const last = cascade(sum(late)).yield;
@@ -74,17 +74,29 @@ test("yield delta comes from cascade() on first vs last window", () => {
   assert.equal(y.first, first);
   assert.equal(y.last, last);
   assert.equal(y.delta, last - first);
-  assert.equal(H.yieldDelta(turns.slice(0, 2 * w - 1)), null); // windows would overlap
+  assert.equal(H.yieldDelta(turns.slice(0, 2 * w)), null); // needs 2w+1 turns
+  // a wild first turn does not move the delta
+  const alt = [turn(1, 1, 0, 0), ...turns.slice(1)];
+  assert.equal(H.yieldDelta(alt).delta, y.delta);
 });
 
 test("sessionHealth counts states across a mixed session", () => {
   const turns = [
     turn(100, 800, 50, 5000),   // steady (first)
     turn(100, 800, 50, 6000),   // steady
-    turn(5000, 400, 3000, 100000), // wandering
+    turn(5000, 100, 0, 20000), // wandering
     turn(200, 40, 0, 50000),    // stuck
   ];
   const h = H.sessionHealth({ session: 1, turns });
   assert.deepEqual(h.states, { steady: 2, wandering: 1, stuck: 1 });
   assert.ok(h.cacheHitRate > 0.9);
+});
+
+test("null and non-array inputs do not throw", () => {
+  assert.doesNotThrow(() => H.sessionHealth({ session: 1, turns: [null, undefined, turn(5, 5, 0, 0)] }));
+  assert.doesNotThrow(() => H.classifyTurn(null));
+  assert.equal(H.cacheHitRate(null), null);
+  assert.equal(H.sessionHealth({ session: 2, turns: "nope" }).turns, 0);
+  assert.equal(H.sessionHealth(null).turns, 0);
+  assert.equal(H.bloatRatio(null), null);
 });
