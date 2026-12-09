@@ -96,6 +96,18 @@ The entry point automatically runs an MCP stdio server when launched without a t
 
 For the full list, arguments, and adapter paths, see the [CLI and MCP reference](./docs/CLI-MCP-REFERENCE.md). Publishing through `submit_verified` requires `confirm: true`; `dry_run: true` inspects the payload without publishing.
 
+### Tell Claude Code how to use SigRank
+
+Paste this into your project's `CLAUDE.md` so Claude Code reaches for the right tools:
+
+```markdown
+## SigRank (token usage)
+- When I ask about token usage, cache efficiency, or whether this session is going badly, call `diagnose_cascade` with `session: "latest"`. It reports session health: turns in flow, wander and thrash states, the cache-hit rate, and the Yield delta.
+- Use `diagnose_cascade` first to find the leak, then `simulate_change` with a `changes` object (for example `{"cacheRead": "+50000"}`) to test a fix before changing anything.
+- These tools read token counts only. They never see prompt or response content.
+- Never call `submit_verified` or `watch_tokenpull` with `submit: true` without my explicit confirmation. Use `dry_run: true` to preview.
+```
+
 ## Command guide
 
 | Command | Purpose |
