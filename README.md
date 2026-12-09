@@ -14,6 +14,8 @@ npx sigrank
 
 **[Website](https://signalaf.com) · [Quickstart](#get-started) · [MCP setup](#connect-an-mcp-client) · [Tool and adapter reference](./docs/CLI-MCP-REFERENCE.md) · [Privacy](#privacy)**
 
+![The SigRank leaderboard on signalaf.com](https://raw.githubusercontent.com/SunrisesIllNeverSee/sigrank-mcp/main/.github/assets/board.png)
+
 ## What it does
 
 - Reads usage metadata from supported local AI session logs.
@@ -95,6 +97,12 @@ The entry point automatically runs an MCP stdio server when launched without a t
 | Enroll and submit | `enroll`, `submit_verified` |
 
 For the full list, arguments, and adapter paths, see the [CLI and MCP reference](./docs/CLI-MCP-REFERENCE.md). Publishing through `submit_verified` requires `confirm: true`; `dry_run: true` inspects the payload without publishing.
+
+### Try it on Glama
+
+[![SunrisesIllNeverSee/sigrank-mcp MCP server](https://glama.ai/mcp/servers/SunrisesIllNeverSee/sigrank-mcp/badges/card.svg)](https://glama.ai/mcp/servers/SunrisesIllNeverSee/sigrank-mcp)
+
+The [Glama listing](https://glama.ai/mcp/servers/SunrisesIllNeverSee/sigrank-mcp) lets you browse the server's tools and check its quality score, and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
 
 ### Tell Claude Code how to use SigRank
 
