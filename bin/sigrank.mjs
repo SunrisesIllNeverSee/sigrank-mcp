@@ -161,6 +161,9 @@ if (cmd === "standard") {
     process.stderr.write(`[sigrank] ${err?.message || err}\n`);
     process.exitCode = 1;
   });
+} else if (cmd === "summary") {
+  const { runSummary } = await import("../presentation/summary.mjs");
+  process.exitCode = await runSummary(args.slice(1));
 } else {
   await import("../index.mjs");
 }
