@@ -27,7 +27,7 @@ test("installs an executable post-commit hook with the marker", () => {
   const f = path.join(d, ".git", "hooks", "post-commit");
   assert.equal(readFileSync(f, "utf8"), HOOK_SCRIPT);
   assert.ok(statSync(f).mode & 0o100);
-  assert.match(HOOK_SCRIPT, new RegExp(MARKER.replace(/[`$]/g, "\\$&")));
+  assert.ok(HOOK_SCRIPT.includes(MARKER));
   assert.ok(HOOK_SCRIPT.includes("npx -y sigrank status --quiet"));
   assert.ok(HOOK_SCRIPT.includes("|| true") && HOOK_SCRIPT.trimEnd().endsWith("exit 0"));
 });
