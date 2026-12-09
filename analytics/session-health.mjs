@@ -99,8 +99,9 @@ const sumWindow = (turns) => {
  * bias the delta. Null when the session has fewer than 2N+1 turns (windows would
  * overlap) or either window's Yield is not a finite number (e.g. input = 0).
  */
-export function yieldDelta(turns) {
-  const w = YIELD_WINDOW_TURNS;
+export function yieldDelta(turns, windowSize = YIELD_WINDOW_TURNS) {
+  const w = windowSize;
+  if (!Number.isInteger(w) || w < 1) return null;
   if (!Array.isArray(turns) || turns.length < 2 * w + 1) return null;
   const first = cascade(sumWindow(turns.slice(1, 1 + w))).yield;
   const last = cascade(sumWindow(turns.slice(-w))).yield;
@@ -113,7 +114,7 @@ export function yieldDelta(turns) {
  *   cacheHitRate, bloatRatio, yield: {first, last, delta} | null }
  * `states` counts turns per STATES key. cacheHitRate is session-wide (null if no input).
  */
-export function sessionHealth(session) {
+export function sessionHealth(session, { windowSize = YIELD_WINDOW_TURNS } = {}) {
   const turns = session && Array.isArray(session.turns) ? session.turns : [];
   const states = { steady: 0, wandering: 0, stuck: 0 };
   turns.forEach((t, i) => { states[classifyTurn(t, { isFirst: i === 0 })]++; });
@@ -124,9 +125,9 @@ export function sessionHealth(session) {
     states,
     cacheHitRate: cacheHitRate(all),
     bloatRatio: bloatRatio(turns),
-    yield: yieldDelta(turns),
+    yield: yieldDelta(turns, windowSize),
   };
 }
 
 /** sessionsHealth(sessions) → array of sessionHealth results (same order). */
-export const sessionsHealth = (sessions) => (sessions || []).map(sessionHealth);
+export const sessionsHealth = (sessions, opts) => (sessions || []).map((s) => sessionHealth(s, opts));
