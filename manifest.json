@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/anthropics/mcpb/main/schemas/mcpb-manifest-v0.4.schema.json",
   "manifest_version": "0.4",
   "name": "sigrank",
-  "version": "1.0.55",
+  "version": "2.0.0",
   "description": "SigRank quantifies AI user performance and diagnoses operating patterns through token telemetry. Analyze supplied token counts or supported local AI session metadata, compare usage across time windows, diagnose inefficiencies, simulate changes and explore the public SignalAF leaderboard. Local-first analysis; optional signed submissions require confirmation. Measures observable token-use patterns, not task correctness or work quality.",
   "author": {
     "name": "SunrisesIllNeverSee",
