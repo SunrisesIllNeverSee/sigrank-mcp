@@ -3,14 +3,14 @@
   "name": "io.github.SunrisesIllNeverSee/sigrank-mcp",
   "description": "Quantify AI user performance and diagnose operating patterns through token telemetry.",
   "title": "SigRank — AI User Performance & Usage Analytics",
-  "version": "1.0.54",
+  "version": "1.0.55",
   "websiteUrl": "https://signalaf.com",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "sigrank",
-      "version": "1.0.54",
+      "version": "1.0.55",
       "transport": {
         "type": "stdio"
       },
