@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+npm `sigrank` and both MCP Registry entries move to 2.0.0 together and stay in step from here (see VERSIONING_RULESET.md). Changes since 1.0.54:
+
+### Session health
+
+* `diagnose_cascade` takes optional `session` (latest or 1-based index) and `window_size` (2-10, default 3) arguments and returns a `session_health` block: flow / wander / thrash turn counts, cache-hit rate, bloat ratio, Yield delta, thresholds and a Gemini proxy flag. Without them the output is unchanged. No new tool.
+
+### CLI
+
+* `sigrank status`, with `--quiet` and `--hook` modes for a Claude Code Stop hook or the statusline.
+* `sigrank summary`: a scorecard of your usage.
+* `sigrank hook install-git` / `uninstall-git`: a git hook that shows the status line on commit.
+
+### Docs
+
+* README: a CLAUDE.md snippet, status/statusline docs, and deep links to signalaf.com methodology, calculator and usage pages.
+
 ## 1.0.49
 
 ### Fixes
