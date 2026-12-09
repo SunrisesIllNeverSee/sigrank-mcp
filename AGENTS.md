@@ -32,9 +32,9 @@ fires on push-to-main or CI completion. A release happens only via:
   → Run with `dry_run=false`. The job bumps the patch across **all four**
   versioned files (`package.json`, `package-lock.json`, `server.json`,
   `manifest.json`), merges the bump PR, runs the full test gate on the merged
-  commit, tags THAT commit `v1.0.x`, then publishes that exact tree to npm and
+  commit, tags THAT commit `vX.Y.Z`, then publishes that exact tree to npm and
   the MCP Registry.
-- **Manual tag (alternative):** push `v1.0.x` pointing at a commit whose
+- **Manual tag (alternative):** push `v1.0.x` or `v2.0.x` pointing at a commit whose
   `package.json` already equals that version — the publish job refuses
   mismatched tags (ordering invariant: a tag must point at the versioned
   commit, never the pre-bump tree).
@@ -56,12 +56,18 @@ for org `SunrisesIllNeverSee`, repo `sigrank-mcp`, workflow `publish.yml`,
 environment `publish`. If publish fails with E404/E401, that config is the
 first thing to check.
 
-**Version scheme: `1.0.x` (graduated from `0.0.x` on 2026-08-27).** The patch
-(third decimal) increments on every release: `1.0.0` → `1.0.1` → `1.0.2` → ...
-Never use minor bumps (1.1.x, 1.2.x) or major jumps (2.0.x). The `0.0.x` format
-was retired because legacy `0.17.x`/`0.18.x`/`0.19.x` versions sorted higher in
-semver (`0.17.2 > 0.0.232`), causing the MCP Registry to show a stale version
-as "latest." Graduating to `1.0.x` fixes this (`1.0.0 > 0.19.0 > 0.17.2`).
+**Version scheme: `2.0.x` (from 2.0.0; owner decision 2026-12-04, reconfirmed
+2026-12-09).** npm `sigrank` and both MCP Registry entries share one version.
+After the one-time jump to 2.0.0, each release bumps only the patch:
+`2.0.0` → `2.0.1` → `2.0.2` → ... Never use minor bumps (2.1.x) or other major
+jumps (3.x). The jump itself is a dispatch with `dry_run=false` and
+`version=2.0.0` (the optional `version` input is the exact version to release
+instead of the patch bump; leave it empty for normal releases).
+`1.0.x` (graduated from `0.0.x` on 2026-08-27, last release 1.0.55) and
+`0.0.x` are legacy. The `0.0.x` format was retired because legacy
+`0.17.x`/`0.18.x`/`0.19.x` versions sorted higher in semver
+(`0.17.2 > 0.0.232`), causing the MCP Registry to show a stale version as
+"latest." See `VERSIONING_RULESET.md`.
 
 **Required config (npmjs.com, not GitHub):** a Trusted Publisher for GitHub
 Actions — org `SunrisesIllNeverSee`, repo `sigrank-mcp`, workflow
