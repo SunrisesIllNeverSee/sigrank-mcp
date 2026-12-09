@@ -87,7 +87,10 @@
     "ai-observability",
     "token-tracker",
     "codex",
-    "claude-code"
+    "claude-code",
+    "gemini-cli",
+    "cache-hit-rate",
+    "ccusage"
   ],
   "dependencies": {
     "token-cascade": "0.2.1",
