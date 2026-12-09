@@ -123,6 +123,10 @@ Paste this into your project's `CLAUDE.md` so Claude Code reaches for the right 
 | `sigrank status --quiet` | Print one line only if the latest turn is thrashing; otherwise silent, always exit 0 |
 | `sigrank proxy` | Start the optional loopback usage proxy |
 | `sigrank --help` | Show the current command reference |
+| `sigrank hook install-git` | Install a post-commit hook that prints the `sigrank status --quiet` line after each commit |
+| `sigrank hook uninstall-git` | Remove that hook (only if sigrank installed it) |
+
+The git hook never overwrites an existing `post-commit` hook and never fails a commit. It runs an installed `sigrank` found on PATH; if there is none it tries `npx --no-install sigrank` (no download and no network, so it works only when sigrank is already resolvable locally); if neither works it does nothing, silently.
 
 ### Session alerts: Stop hook and statusline
 
