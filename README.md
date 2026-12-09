@@ -140,6 +140,24 @@ Prompt text, response text, source code, repository contents, and local file pat
 
 Read the [full payload and privacy details](./docs/CLI-MCP-REFERENCE.md#privacy), and use `submit --dry-run` to inspect what would be sent.
 
+## FAQ
+
+### What leaves my machine?
+
+Token counts only. Each submission carries four numbers: input, output, cache-create and cache-read tokens. The signed path also carries a codename, device id, device public key, signature, agent version, platform, message and session counts, and the weekly report block. Prompts, responses, code, file contents, file paths, repository or project names, and environment variables are never sent. `enroll` sends a device label, and your hostname is not included unless you set one yourself. Nothing is published unless you run `submit`; `submit --dry-run` shows what would be sent. See [the privacy model](./resources/privacy-model.md).
+
+### How is this different from ccusage?
+
+They answer different questions. ccusage is a free CLI that reads local usage logs and reports tokens and dollar cost by model and time period, with no account. SigRank starts from the same four token counts and computes reuse and efficiency metrics (Υ Yield, Leverage, Velocity, SNR, 10xDEV) that you can compare with other operators on the public board. Use ccusage for spend; use SigRank to look at reuse patterns. They work well together. A high Yield does not indicate work quality or a lower bill. More at [signalaf.com/vs/ccusage](https://signalaf.com/vs/ccusage).
+
+### Which tools does it read?
+
+Local session data from Claude Code, Codex, Devin CLI, Amp, Kimi, pi-agent, oh-my-pi, OpenClaw, Droid, Codebuff, Hermes, Kilo, Qwen, Goose, Gemini CLI and GitHub Copilot CLI (with its OpenTelemetry file export enabled), plus the opt-in local proxy and a user-supplied JSON file. Qwen, Goose and Gemini CLI do not expose every pillar, so some values are estimated. See the [adapter reference](./docs/CLI-MCP-REFERENCE.md#platform-adapters) for paths and limits.
+
+### What is Υ Yield?
+
+Υ Yield = cache_read × output ÷ input², which is Leverage × Velocity, where Leverage = cache_read ÷ input and Velocity = output ÷ input. It is computed from token counts and describes reuse patterns, not work quality.
+
 ## Development
 
 ```bash
