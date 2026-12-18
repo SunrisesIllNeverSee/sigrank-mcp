@@ -399,7 +399,9 @@ export const codexAdapter = {
           zstFiles.push(path);
           continue;
         }
-        seen.add(rolloutStem(path));
+        const stem = rolloutStem(path);
+        if (seen.has(stem)) continue; // same rollout already read (first one wins)
+        seen.add(stem);
         let text;
         try {
           text = await readFile(path, "utf8");
@@ -410,14 +412,19 @@ export const codexAdapter = {
       }
     }
     let zstMissing = false;
+    let zstSkipped = 0; // .zst files actually not read (no plain copy, zstd missing)
     let zstFailed = 0;
     for (const path of zstFiles) {
       const stem = rolloutStem(path);
       if (seen.has(stem)) continue; // plain copy already counted
-      if (zstMissing) continue;
+      if (zstMissing) {
+        zstSkipped++;
+        continue;
+      }
       const r = await readZstText(path);
       if (r.error === "missing") {
         zstMissing = true;
+        zstSkipped++;
         continue;
       }
       if (r.error) {
@@ -429,7 +436,7 @@ export const codexAdapter = {
     }
     if (zstMissing)
       notes.push(
-        `${zstFiles.length} compressed Codex log(s) (.jsonl.zst) were skipped because the zstd binary is not installed; Codex totals are undercounted. Install zstd (e.g. brew install zstd) and re-run.`,
+        `${zstSkipped} compressed Codex log(s) (.jsonl.zst) were skipped because the zstd binary is not installed; Codex totals are undercounted. Install zstd (e.g. brew install zstd) and re-run.`,
       );
     if (zstFailed)
       notes.push(`${zstFailed} compressed Codex log(s) could not be decompressed and were skipped.`);

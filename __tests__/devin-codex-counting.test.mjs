@@ -111,6 +111,7 @@ test("codex: missing zstd skips .zst files and surfaces a note", async () => {
   try {
     const res = await tokenpullCodex({ root, now: "2026-02-01T00:00:00Z" });
     assert.equal(res.windows.find((w) => w.window === "all").pillars.output, 10);
+    assert.match(res.notes[0], /^1 compressed Codex log/);
     assert.match(res.notes[0], /zstd binary is not installed/);
     assert.deepEqual(await readZstText("x", { bin: join(root, "nope") }), { error: "missing" });
   } finally {
@@ -127,4 +128,32 @@ test("payload: only devin carries platform.counting_version", async () => {
   assert.equal(mk("devin").platform.counting_version, "devin-2");
   for (const plat of ["claude", "codex", "gemini", "other"])
     assert.equal("counting_version" in mk(plat).platform, false, plat);
+});
+
+test("codex: plain rollout in both sessions/ and archived_sessions/ is counted once", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sr-codex-dupdir-"));
+  mkdirSync(join(root, "sessions"), { recursive: true });
+  mkdirSync(join(root, "archived_sessions"), { recursive: true });
+  for (const d of ["sessions", "archived_sessions"])
+    writeFileSync(join(root, d, "rollout-x.jsonl"), tokenLine(7, "2026-01-01T00:00:00Z") + "\n");
+  const recs = await collect(codexAdapter.records(root));
+  assert.equal(recs.reduce((a, r) => a + r.output, 0), 7);
+});
+
+test("codex: zstd note counts only .zst files actually skipped", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sr-codex-notecount-"));
+  mkdirSync(join(root, "sessions"), { recursive: true });
+  writeFileSync(join(root, "sessions", "rollout-a.jsonl"), tokenLine(10, "2026-01-01T00:00:00Z") + "\n");
+  writeFileSync(join(root, "sessions", "rollout-a.jsonl.zst"), "x"); // plain copy exists: not skipped
+  writeFileSync(join(root, "sessions", "rollout-b.jsonl.zst"), "x");
+  writeFileSync(join(root, "sessions", "rollout-c.jsonl.zst"), "x");
+  const old = process.env.SIGRANK_ZSTD_BIN;
+  process.env.SIGRANK_ZSTD_BIN = join(root, "no-such-zstd");
+  try {
+    const res = await tokenpullCodex({ root, now: "2026-02-01T00:00:00Z" });
+    assert.match(res.notes[0], /^2 compressed Codex log/);
+  } finally {
+    if (old === undefined) delete process.env.SIGRANK_ZSTD_BIN;
+    else process.env.SIGRANK_ZSTD_BIN = old;
+  }
 });
