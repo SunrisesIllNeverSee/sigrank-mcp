@@ -118,3 +118,13 @@ test("codex: missing zstd skips .zst files and surfaces a note", async () => {
     else process.env.SIGRANK_ZSTD_BIN = old;
   }
 });
+
+test("payload: only devin carries platform.counting_version", async () => {
+  const { buildPayload } = await import("../submit/index.mjs");
+  const ident = { codename: "T", device_id: "d", agent_version: "1", public_key: "k" };
+  const pillars = { input: 1000, output: 5000, cacheCreate: 0, cacheRead: 10 };
+  const mk = (plat) => buildPayload("30d", pillars, 800, ident, plat, { now: Date.parse("2026-12-01T12:00:00Z") });
+  assert.equal(mk("devin").platform.counting_version, "devin-2");
+  for (const plat of ["claude", "codex", "gemini", "other"])
+    assert.equal("counting_version" in mk(plat).platform, false, plat);
+});

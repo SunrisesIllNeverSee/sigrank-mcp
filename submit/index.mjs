@@ -67,6 +67,13 @@ export function toPlatformPrimary(platform) {
   return PLATFORM_ENUM.has(platform) ? platform : "other";
 }
 
+/** Counting-method marker per platform, sent as platform.counting_version. Bump
+ *  when a platform's counting changes so the server starts a new baseline
+ *  instead of treating the drop as a regression. Platforms not listed send no
+ *  field. devin-2: each API request counted once (request_id dedupe). Requires
+ *  the server schema to accept platform.counting_version (sigrank-app #572). */
+export const COUNTING_VERSIONS = { devin: "devin-2" };
+
 /**
  * buildPayload — Schema 1.0 payload from a tokenpull window + enrolled identity.
  * Pure (given opts.now); agent.snapshot_hash is computed last (canonical strips it).
@@ -138,7 +145,13 @@ export function buildPayload(
       start: new Date(nowMs - spanDays * DAY_MS).toISOString(),
       end: new Date(nowMs).toISOString(),
     },
-    platform: { primary: toPlatformPrimary(platform), models: [] },
+    platform: {
+      primary: toPlatformPrimary(platform),
+      models: [],
+      ...(COUNTING_VERSIONS[platform]
+        ? { counting_version: COUNTING_VERSIONS[platform] }
+        : {}),
+    },
     core_metrics: {
       compression_ratio: round(compressionRatio, 4),
       prompt_complexity: round(clamp(sessionDepth, 0, 100), 2),
