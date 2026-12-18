@@ -337,6 +337,48 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
   };
 }
 
+// ── Codex .zst support ─────────────────────────────────────────────────────
+// Codex compresses older rollouts to `rollout-*.jsonl.zst`. Node has no zstd in
+// its stable API for the engines we support (>=20), so we shell out to the
+// `zstd` binary (execFile, args array, no shell). If it is missing, .zst files
+// are skipped and the result carries a note so the undercount is visible.
+const ZSTD_TIMEOUT_MS = 120_000;
+const ZSTD_MAX_BYTES = 1024 * 1024 * 1024;
+
+/** Decompress a .zst file to a UTF-8 string. Returns { text } or { error }
+ *  where error is "missing" (zstd not installed) or "failed". */
+export function readZstText(path, { bin = process.env.SIGRANK_ZSTD_BIN || "zstd" } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      ["-dcq", "--", path],
+      { encoding: "utf8", timeout: ZSTD_TIMEOUT_MS, maxBuffer: ZSTD_MAX_BYTES },
+      (err, stdout) => {
+        if (err) return resolve({ error: err.code === "ENOENT" ? "missing" : "failed" });
+        resolve({ text: stdout });
+      },
+    );
+  });
+}
+
+/** Rollout identity: basename without .jsonl / .jsonl.zst. A rollout present
+ *  both plain and compressed is counted once (plain wins). */
+export const rolloutStem = (path) =>
+  path.replace(/^.*[\\/]/, "").replace(/\.jsonl(\.zst)?$/, "");
+
+async function* _walkRollouts(dir) {
+  const paths = [];
+  for await (const p of walkFiles(
+    dir,
+    (n) => n.endsWith(".jsonl") || n.endsWith(".jsonl.zst"),
+    { n: 0 },
+    MAX_JSONL_FILES,
+  ))
+    paths.push(p);
+  paths.sort((a, b) => (a < b ? -1 : 1));
+  for (const p of paths) yield p;
+}
+
 // ── Codex ──────────────────────────────────────────────────────────────────
 // Logs at ~/.codex/sessions/**/rollout-*.jsonl (+ archived_sessions). Token usage is
 // on `payload.type=='token_count'` lines; `payload.info.last_token_usage` is the
@@ -347,46 +389,88 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
 export const codexAdapter = {
   platform: "codex",
   defaultRoot: () => join(homedir(), ".codex"),
-  async *records(root) {
+  async *records(root, ctx = {}) {
+    const notes = ctx.notes || [];
+    const seen = new Set(); // rollout stems already read (plain .jsonl is read first)
+    const zstFiles = [];
     for (const sub of ["sessions", "archived_sessions"]) {
-      for await (const path of _walkJsonl(join(root, sub))) {
+      for await (const path of _walkRollouts(join(root, sub))) {
+        if (path.endsWith(".zst")) {
+          zstFiles.push(path);
+          continue;
+        }
+        const stem = rolloutStem(path);
+        if (seen.has(stem)) continue; // same rollout already read (first one wins)
+        seen.add(stem);
         let text;
         try {
           text = await readFile(path, "utf8");
         } catch {
           continue;
         }
-        const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
-        // Apply the same background-tooling exclusion as the Claude adapter — skips
-        // memory plugins / observers running under the Codex account.
-        if (EXCLUDE_TOOLING.test(rel)) continue;
-        for (const line of text.split("\n")) {
-          if (!line.includes('"token_count"')) continue;
-          let ev;
-          try {
-            ev = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          const p = ev && ev.payload;
-          if (!p || p.type !== "token_count") continue;
-          const u = (p.info || {}).last_token_usage || {};
-          const inputIncl = Number(u.input_tokens) || 0;
-          const cached = Number(u.cached_input_tokens) || 0;
-          yield {
-            ts: ev.timestamp || null,
-            output:
-              (Number(u.output_tokens) || 0) +
-              (Number(u.reasoning_output_tokens) || 0),
-            cacheRead: cached,
-            uncached: Math.max(0, inputIncl - cached), // (true input + cache-write), split window-level
-            file: rel,
-          };
-        }
+        yield* codexRecords(text, path, root);
       }
     }
+    let zstMissing = false;
+    let zstSkipped = 0; // .zst files actually not read (no plain copy, zstd missing)
+    let zstFailed = 0;
+    for (const path of zstFiles) {
+      const stem = rolloutStem(path);
+      if (seen.has(stem)) continue; // plain copy already counted
+      if (zstMissing) {
+        zstSkipped++;
+        continue;
+      }
+      const r = await readZstText(path);
+      if (r.error === "missing") {
+        zstMissing = true;
+        zstSkipped++;
+        continue;
+      }
+      if (r.error) {
+        zstFailed++;
+        continue;
+      }
+      seen.add(stem);
+      yield* codexRecords(r.text, path, root);
+    }
+    if (zstMissing)
+      notes.push(
+        `${zstSkipped} compressed Codex log(s) (.jsonl.zst) were skipped because the zstd binary is not installed; Codex totals are undercounted. Install zstd (e.g. brew install zstd) and re-run.`,
+      );
+    if (zstFailed)
+      notes.push(`${zstFailed} compressed Codex log(s) could not be decompressed and were skipped.`);
   },
 };
+
+function* codexRecords(text, path, root) {
+  const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
+  // Apply the same background-tooling exclusion as the Claude adapter — skips
+  // memory plugins / observers running under the Codex account.
+  if (EXCLUDE_TOOLING.test(rel)) return;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"token_count"')) continue;
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const p = ev && ev.payload;
+    if (!p || p.type !== "token_count") continue;
+    const u = (p.info || {}).last_token_usage || {};
+    const inputIncl = Number(u.input_tokens) || 0;
+    const cached = Number(u.cached_input_tokens) || 0;
+    yield {
+      ts: ev.timestamp || null,
+      output:
+        (Number(u.output_tokens) || 0) + (Number(u.reasoning_output_tokens) || 0),
+      cacheRead: cached,
+      uncached: Math.max(0, inputIncl - cached), // (true input + cache-write), split window-level
+      file: rel,
+    };
+  }
+}
 
 /**
  * Pull local Codex usage → the 4 windows of CANONICAL pillars (always estimated).
@@ -405,7 +489,8 @@ export async function tokenpullCodex({
     now == null ? Date.now() : typeof now === "number" ? now : Date.parse(now);
   const recs = [];
   const files = new Set();
-  for await (const m of adapter.records(r)) {
+  const notes = [];
+  for await (const m of adapter.records(r, { notes })) {
     recs.push(m);
     if (m.file) files.add(m.file);
   }
@@ -449,6 +534,7 @@ export async function tokenpullCodex({
     totalMessages: recs.length,
     estimated: true,
     ioRatio,
+    ...(notes.length ? { notes } : {}),
     windows,
   };
 }

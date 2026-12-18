@@ -787,16 +787,24 @@ export const devinAdapter = {
     for (const r of roots("DEVIN_HOME", root)) {
       const dbPath = join(r, "sessions.db");
       if (!existsSync(dbPath)) continue; // no Devin db = no local data (not a failure)
+      // The CLI stores the same API request many times (identical rows, same
+      // session; up to ~19x measured), so count each request once. The key is
+      // the metadata.request_id; rows without one fall back to their own row_id
+      // so they are kept, never merged. Metrics are MAX()ed per key: duplicates
+      // are identical, and if one was a partial early copy the fullest wins.
       const rows = await sqliteJson(
         dbPath,
-        `SELECT row_id, session_id,
-                json_extract(chat_message, '$.metadata.metrics.input_tokens') as input_tokens,
-                json_extract(chat_message, '$.metadata.metrics.output_tokens') as output_tokens,
-                json_extract(chat_message, '$.metadata.metrics.cache_read_tokens') as cache_read_tokens,
-                json_extract(chat_message, '$.metadata.created_at') as created_at
+        `SELECT MIN(row_id) AS row_id,
+                COALESCE(json_extract(chat_message, '$.metadata.request_id'),
+                         'row:' || row_id) AS req_key,
+                MAX(json_extract(chat_message, '$.metadata.metrics.input_tokens')) as input_tokens,
+                MAX(json_extract(chat_message, '$.metadata.metrics.output_tokens')) as output_tokens,
+                MAX(json_extract(chat_message, '$.metadata.metrics.cache_read_tokens')) as cache_read_tokens,
+                MIN(json_extract(chat_message, '$.metadata.created_at')) as created_at
          FROM message_nodes
          WHERE json_extract(chat_message, '$.role') = 'assistant'
            AND json_extract(chat_message, '$.metadata.metrics.input_tokens') IS NOT NULL
+         GROUP BY req_key
          ORDER BY created_at`,
         devinTimeoutMs(),
         { strict: true },
