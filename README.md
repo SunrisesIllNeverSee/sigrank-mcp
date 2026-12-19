@@ -208,7 +208,7 @@ The usage content of a submission is four numbers: input, output, cache-create a
 
 ### How is this different from ccusage?
 
-They answer different questions. ccusage reads local usage logs and reports token usage and cost. SigRank starts from the same kind of token counts and computes Υ Yield, Leverage, Velocity, SNR and 10xDEV, which describe cache reuse and output relative to input and can be compared with other operators on the public board. They can be used together; SigRank also uses ccusage to read some tools' logs. Yield describes token patterns, not work quality. More at [signalaf.com/vs/ccusage](https://signalaf.com/vs/ccusage).
+They answer different questions. ccusage reads local usage logs and reports token usage and cost. SigRank starts from the same kind of token counts and computes Υ Yield, Leverage, Velocity, SNR and 10xDEV, which describe cache reuse and output relative to input and can be compared with other operators on the public board. They can be used together; SigRank also uses ccusage to read some tools' logs. Yield describes token patterns, not work quality. More at [signalaf.com/vs/ccusage](https://signalaf.com/vs/ccusage). Other tools in this space are listed in [ccusage alternatives](https://signalaf.com/alternatives/ccusage-alternatives) and [token tracking tools](https://signalaf.com/alternatives/token-tracking-tools), and [signalaf.com/compare](https://signalaf.com/compare) compares two operators on the board.
 
 ### Which tools does it read?
 
