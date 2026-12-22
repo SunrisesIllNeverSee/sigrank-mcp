@@ -33,10 +33,11 @@ const reply = (sid, n, ts, u, extra = {}) => ({
     usage: { input_tokens: u[0], output_tokens: u[1], cache_creation_input_tokens: u[2], cache_read_input_tokens: u[3] },
   },
 });
+const TMP = "/private/var/folders/ab/xyz/T";
 const probe = (n) => [
   { type: "agent-setting", agentSetting: "probe", sessionId: `probe-${n}` },
-  { ...say(`probe-${n}`, `p${n}`, at(1), "ok"), entrypoint: "sdk-cli" },
-  { ...reply(`probe-${n}`, `p${n}`, at(1, 2), [13000, 4, 0, 0], { text: "ok" }), entrypoint: "sdk-cli" },
+  { ...say(`probe-${n}`, `p${n}`, at(1), "ok"), entrypoint: "sdk-cli", cwd: TMP },
+  { ...reply(`probe-${n}`, `p${n}`, at(1, 2), [13000, 4, 0, 0], { text: "ok" }), entrypoint: "sdk-cli", cwd: TMP },
 ];
 
 function put(base, rel, records) {
@@ -176,6 +177,7 @@ test("rate-limit probe: only the exact background signature is dropped", () => {
   assert.equal(isRateLimitProbe(text([q, a])), false, "no agent record");
   assert.equal(isRateLimitProbe(text([{ ...h, agentSetting: "reviewer" }, q, a])), false, "another agent");
   assert.equal(isRateLimitProbe(text([h, { ...q, message: { content: "ok, now fix the bug" } }, a])), false, "a real prompt");
+  for (const cwd of ["/srv/project", `${TMP}/work`, undefined]) assert.equal(isRateLimitProbe(text([h, { ...q, cwd }, { ...a, cwd }])), false, `run in ${cwd}`);
   assert.equal(isRateLimitProbe(text([h, { ...q, entrypoint: "cli" }, a])), false, "typed in a terminal");
   assert.equal(isRateLimitProbe(text([h, { ...q, entrypoint: "claude-desktop" }, { ...a, entrypoint: "claude-desktop" }])), true, "started by the desktop app's hooks");
   assert.equal(isRateLimitProbe(text([h, q, a, { ...q, message: { content: "ok" } }])), false, "asked more than once");
@@ -347,6 +349,8 @@ test("population check: a small account missing from the checks is caught, by id
     // A tiny account next to a large one stays under any percentage; the folder list does not.
     const many = Object.assign({ pillars: whole.coverage.all.transcript_pillars }, { messageIds: whole.coverage.all.messageIds, readFrom: [w.roots[0]] });
     assert.deepEqual(populationMatch(many, whole.coverage.all).differs, ["accounts"]);
+    const empty = Object.assign({ pillars: many.pillars }, { messageIds: many.messageIds, readFrom: w.roots, usedFrom: [w.roots[0]] });
+    assert.deepEqual(populationMatch(empty, whole.coverage.all).differs, ["accounts"], "same folders, one came up empty");
     assert.ok(!/messageIds|msg_/.test(JSON.stringify([pulled, whole.coverage])), "ids are never part of any output");
   } finally { w.done(); }
 });
@@ -412,4 +416,20 @@ test("one-folder tools are left out when a single other account is configured", 
   try {
     await withEnv({ SIGRANK_CLAUDE_DIRS: w.two }, () => assert.equal(notDefaultClaudeAccount(), true));
   } finally { w.done(); }
+});
+
+test("a session copied into another account is scored once by the human-likelihood check", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sig-human-"));
+  try {
+    const recs = [];
+    for (let i = 0; i < 12; i++) recs.push(say("h", 100 + i, at(1, i * 600), `look at case ${i} and tell me what differs`), reply("h", 100 + i, at(1, i * 600 + 30), [3, 200 + i, 50, 500]));
+    put(join(dir, "a"), "-p/h.jsonl", recs);
+    put(join(dir, "b"), "-q/h.jsonl", recs.slice(0, 20));
+    const run = (roots) => runIntegrity({ roots, windows: ["all"], dataDir: join(dir, "none"), now: NOW }).then((r) => r.reports.all.checks.human_likelihood);
+    const one = await run([join(dir, "a", "projects")]);
+    const both = await run([join(dir, "a", "projects"), join(dir, "b", "projects")]);
+    assert.equal(one.coverage.typedPrompts, 12);
+    assert.deepEqual(both.coverage, one.coverage);
+    assert.equal(both.sessionsScored, one.sessionsScored);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

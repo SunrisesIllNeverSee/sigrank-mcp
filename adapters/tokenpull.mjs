@@ -403,6 +403,8 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
       Object.defineProperties(win, {
         messageIds: { value: new Set(inWin.filter((m) => m.id && tokensIn(m)).map((m) => m.id)) },
         readFrom: { value: roots },
+        // Folders with at least one message found nowhere else.
+        usedFrom: { value: roots.filter((_, i) => inWin.some((m) => m.id && tokensIn(m) && m.accounts.length === 1 && m.accounts[0] === i)) },
       });
     return win;
   });

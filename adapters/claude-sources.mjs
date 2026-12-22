@@ -179,6 +179,8 @@ export function notDefaultClaudeAccount(platform = "claude") {
   }
 }
 
+/** The system temp folder itself (macOS, Linux, Windows), not a folder inside it. */
+const SYSTEM_TEMP = /^((\/private)?(\/tmp|\/var\/tmp|\/var\/folders\/[^/]+\/[^/]+\/T)\/?|[A-Za-z]:\\.*\\Temp\\?)$/;
 const PROBE_MAX_OUTPUT = 1_000; // some probes think before they answer "ok"
 const PROBE_MAX_INPUT = 50_000;
 
@@ -192,7 +194,8 @@ export const PROBE_HEAD = 4096;
  * to read the plan's rate-limit headers: `claude -p "ok" --agent probe`. That is background
  * tooling, like the memory plugins EXCLUDE_TOOLING already drops, but it writes into an
  * ordinary project folder, so the path cannot identify it. All of these must hold: the
- * session's agent is "probe", nobody typed it in a terminal, "ok" is the only thing asked, and
+ * session's agent is "probe", it ran in the system temp folder and not from a
+ * terminal, "ok" is the only thing asked, and
  * nothing was done: the one reply is "ok" too, no tool use, no more input than a bare prompt.
  * An agent that happens to be called "probe" but does work is counted like any other.
  */
@@ -215,6 +218,7 @@ export function isRateLimitProbe(text) {
     }
     if (r?.type !== "user" && r?.type !== "assistant") continue;
     if (!r.entrypoint || r.entrypoint === "cli") return false; // typed in a terminal: the operator
+    if (!SYSTEM_TEMP.test(r.cwd || "")) return false; // run in a project: somebody's agent, not a plugin's ping
     if (r.type === "assistant") {
       if (r.message?.model === "<synthetic>") continue; // the CLI's own note, e.g. a failed probe: nothing was used
       const u = r.message?.usage || {};
