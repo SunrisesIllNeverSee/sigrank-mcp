@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileAsync } from "./_helpers.mjs";
-import { claudeVerifierEnv, severalClaudeAccounts } from "../adapters/claude-sources.mjs";
+import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { TOKSCALE_SCAN_TIMEOUT_MS } from "../lib/constants.mjs";
 
 async function _ccusagePillars(platform = "claude") {
@@ -62,7 +62,7 @@ async function _ccusagePillars(platform = "claude") {
 }
 
 async function _tokenDashPillars() {
-  if (severalClaudeAccounts()) return null; // the database holds one account only
+  if (notDefaultClaudeAccount()) return null; // the database holds one account only
   const dbPath = path.join(os.homedir(), ".claude", "token-dashboard.db");
   if (!existsSync(dbPath)) return null;
   try {
@@ -89,7 +89,7 @@ async function _tokenDashPillars() {
 }
 
 async function _tokscalePillars(platform = "claude") {
-  if (severalClaudeAccounts(platform)) return null; // reads one account only
+  if (notDefaultClaudeAccount(platform)) return null; // reads one account only
   // Try the bundled tokscale CLI first (fresh data), fall back to saved report file.
   try {
     const raw = await execFileAsync(

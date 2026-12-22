@@ -22,7 +22,7 @@
  * Labels stay on this machine. They appear in local output only, never in a payload.
  */
 
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
@@ -122,9 +122,10 @@ export function claudeAccountsConfigured() {
   }
 }
 
-/** Raise a read failure for one path inside a configured account. A file that vanished mid-read is not one. */
+/** Raise a read failure for one path inside a configured account. One log file deleted while its
+ *  folder is still there is not a failure; a folder that is gone (an unmounted disk) is. */
 export function failUnreadable(path, e) {
-  if (e?.code === "ENOENT") return;
+  if (e?.code === "ENOENT" && path.endsWith(".jsonl") && existsSync(dirname(path))) return;
   throw sourceError(
     e?.code === "TOO_MANY_FILES"
       ? `Claude logs under ${path}: ${e.message}. Set SIGRANK_MAX_JSONL_FILES higher; a cut-off read would undercount.`
@@ -164,20 +165,20 @@ export function claudeVerifierEnv(platform = "claude") {
 }
 
 /**
- * True when several accounts are combined. tokscale and token-dashboard can only read one
- * Claude folder; next to a combined total their number would look like a discrepancy, so
- * callers leave them out for Claude.
+ * True when the configured accounts are anything other than just ~/.claude. tokscale and
+ * token-dashboard only read that one folder; next to another total their number would look
+ * like a discrepancy, so callers leave them out for Claude.
  */
-export function severalClaudeAccounts(platform = "claude") {
+export function notDefaultClaudeAccount(platform = "claude") {
   if (platform !== "claude") return false;
   try {
-    return claudeSources().sources.length > 1;
+    const { sources } = claudeSources();
+    return sources.length !== 1 || realpathSync(sources[0].root) !== realpathSync(defaultClaudeRoot());
   } catch {
-    return false;
+    return claudeAccountsConfigured(); // the default folder may simply not exist
   }
 }
 
-const PROBE_MAX_REPLY_CHARS = 40;
 const PROBE_MAX_OUTPUT = 1_000; // some probes think before they answer "ok"
 const PROBE_MAX_INPUT = 50_000;
 
@@ -192,7 +193,7 @@ export const PROBE_HEAD = 4096;
  * tooling, like the memory plugins EXCLUDE_TOOLING already drops, but it writes into an
  * ordinary project folder, so the path cannot identify it. All of these must hold: the
  * session's agent is "probe", nobody typed it in a terminal, "ok" is the only thing asked, and
- * nothing was done: one reply of a word or two, no tool use, no more input than a bare prompt.
+ * nothing was done: the one reply is "ok" too, no tool use, no more input than a bare prompt.
  * An agent that happens to be called "probe" but does work is counted like any other.
  */
 export function isRateLimitProbe(text) {
@@ -220,7 +221,7 @@ export function isRateLimitProbe(text) {
       const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
       if ((u.output_tokens || 0) > PROBE_MAX_OUTPUT || input > PROBE_MAX_INPUT) return false;
       for (const b of Array.isArray(r.message?.content) ? r.message.content : []) {
-        if (b?.type === "text" ? String(b.text).length > PROBE_MAX_REPLY_CHARS : !/^(redacted_)?thinking$/.test(b?.type)) return false;
+        if (b?.type === "text" ? !/^ok[.!]?$/i.test(String(b.text).trim()) : !/^(redacted_)?thinking$/.test(b?.type)) return false;
       }
       replies.add(r.message?.id);
       continue;

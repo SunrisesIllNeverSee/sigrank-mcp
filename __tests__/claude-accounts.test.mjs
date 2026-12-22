@@ -7,10 +7,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, rmSyn
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeSources, claudeVerifierEnv, isRateLimitProbe, severalClaudeAccounts } from "../adapters/claude-sources.mjs";
+import { claudeSources, claudeVerifierEnv, failUnreadable, isRateLimitProbe, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { tokenpull, tokenpullAny, claudeAdapter } from "../adapters/tokenpull.mjs";
 import { turnSeries } from "../analytics/turn-series.mjs";
 import { runIntegrity, populationMatch, sourcesKey, cacheEntry, readIntegrityCache, integrityCachePath, renderIntegrityBlock, statusLine } from "../lib/integrity.mjs";
+import { evaluatePublication } from "../submit/publication.mjs";
 import { callTool, pullActivePlatforms } from "../tools.mjs";
 import { generateIdentity } from "../keystore.mjs";
 
@@ -28,13 +29,14 @@ const reply = (sid, n, ts, u, extra = {}) => ({
   requestId: id("req", n),
   message: {
     id: id("msg", n), role: "assistant", model: "claude-opus-5-5", stop_reason: extra.partial ? null : "end_turn",
+    content: [{ type: "text", text: extra.text || "done" }],
     usage: { input_tokens: u[0], output_tokens: u[1], cache_creation_input_tokens: u[2], cache_read_input_tokens: u[3] },
   },
 });
 const probe = (n) => [
   { type: "agent-setting", agentSetting: "probe", sessionId: `probe-${n}` },
   { ...say(`probe-${n}`, `p${n}`, at(1), "ok"), entrypoint: "sdk-cli" },
-  { ...reply(`probe-${n}`, `p${n}`, at(1, 2), [13000, 4, 0, 0]), entrypoint: "sdk-cli" },
+  { ...reply(`probe-${n}`, `p${n}`, at(1, 2), [13000, 4, 0, 0], { text: "ok" }), entrypoint: "sdk-cli" },
 ];
 
 function put(base, rel, records) {
@@ -192,8 +194,8 @@ test("integrity reads the same usage as the snapshot, and says what was never co
     for (const k of ["7d", "30d", "90d", "all"]) {
       assert.deepEqual(run.coverage[k].transcript_pillars, win(pulled, k).pillars, k);
       assert.deepEqual(populationMatch(win(pulled, k), run.coverage[k]), { match: true, differs: [] });
-      assert.equal(run.reports[k].population.storedOnly, 1, "background tooling is out of the stored rows; a lost transcript is not");
-      assert.equal(run.coverage[k].recorded_without_transcript, 1);
+      assert.equal(run.reports[k].population.storedOnly, 0, "only what the snapshot contains is checked");
+      assert.equal(run.coverage[k].recorded_without_transcript, 1, "a lost transcript is reported; background tooling is not");
     }
     const c = run.coverage.all;
     assert.equal(c.complete, false);
@@ -217,10 +219,10 @@ test("configured accounts reach every reader: tools, turn series, verifiers, cac
       assert.equal(s.sessions.flatMap((x) => x.turns).reduce((n, x) => n + x.output, 0), FULL.output);
       assert.deepEqual(claudeVerifierEnv("claude"), { CLAUDE_CONFIG_DIR: `${w.one},${w.two}` });
       assert.equal(claudeVerifierEnv("codex"), undefined);
-      assert.equal(severalClaudeAccounts(), true);
+      assert.equal(notDefaultClaudeAccount(), true);
       assert.notEqual(sourcesKey(), before, "a new account makes the cached integrity result stale");
     });
-    assert.equal(severalClaudeAccounts("codex"), false);
+    assert.equal(notDefaultClaudeAccount("codex"), false);
   } finally { w.done(); }
 });
 
@@ -342,6 +344,9 @@ test("population check: a small account missing from the checks is caught, by id
     const swapped = { pillars: win(pulled, "all").pillars, messageIds: new Set(["x", "y", "z", "p", "q"]) };
     const whole = await runIntegrity({ roots: w.roots, dataDir: join(w.dir, "none"), now: NOW });
     assert.deepEqual(populationMatch(swapped, whole.coverage.all).differs, ["messages"]);
+    // A tiny account next to a large one stays under any percentage; the folder list does not.
+    const many = Object.assign({ pillars: whole.coverage.all.transcript_pillars }, { messageIds: whole.coverage.all.messageIds, readFrom: [w.roots[0]] });
+    assert.deepEqual(populationMatch(many, whole.coverage.all).differs, ["accounts"]);
     assert.ok(!/messageIds|msg_/.test(JSON.stringify([pulled, whole.coverage])), "ids are never part of any output");
   } finally { w.done(); }
 });
@@ -351,7 +356,7 @@ test("an agent called probe that does work is counted", () => {
   const [h, q, a] = probe(1);
   const msg = (over, usage) => ({ ...a, message: { ...a.message, ...over, usage: { ...a.message.usage, ...usage } } });
   assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "thinking", thinking: "" }, { type: "text", text: "ok" }] }, { output_tokens: 300 })])), true);
-  assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "text", text: "Here is the full report you asked for, with findings." }] })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "text", text: "risky" }] })])), false);
   assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "tool_use", name: "Bash" }] })])), false);
   assert.equal(isRateLimitProbe(text([h, q, msg({}, { output_tokens: 5000 })])), false);
   assert.equal(isRateLimitProbe(text([h, q, msg({}, { input_tokens: 200000 })])), false);
@@ -380,5 +385,31 @@ test("the label shared is reserved", () => {
   const w = world();
   try {
     assert.throws(() => claudeSources({ env: { SIGRANK_CLAUDE_DIRS: `Shared=${w.one},b=${w.two}` } }), /reserved/);
+  } finally { w.done(); }
+});
+
+test("a log folder that disappears is a failure; one deleted log file is not", () => {
+  const w = world();
+  const gone = Object.assign(new Error("x"), { code: "ENOENT" });
+  try {
+    assert.doesNotThrow(() => failUnreadable(join(w.roots[0], "-p/deleted.jsonl"), gone));
+    assert.throws(() => failUnreadable(join(w.dir, "unmounted/projects"), gone), (e) => e.code === "SIGRANK_READ_FAILED");
+    assert.throws(() => failUnreadable(join(w.dir, "unmounted/projects/-p/s.jsonl"), gone), (e) => e.code === "SIGRANK_READ_FAILED");
+  } finally { w.done(); }
+});
+
+test("collector totals are never published for several accounts", () => {
+  const coverage = { complete: true, duplicates: 0, gapDays: [], firstAnyMs: 1, windowStartMs: 2, missingRequests: 0, reasons: [] };
+  const w = { window: "7d", pillars: { input: 100, output: 100, cacheCreate: 100, cacheRead: 100 }, turns: 5, sessions: 1, turnsSource: "real", coverage };
+  const local = { windows: [w] };
+  assert.equal(evaluatePublication({ source: "otel-cc", windows: [w] }, local).eligible, true);
+  const r = evaluatePublication({ source: "otel-cc", windows: [w] }, { ...local, accounts: ["a", "b"] });
+  assert.deepEqual([r.eligible, r.blocked], [false, ["7d"]]);
+});
+
+test("one-folder tools are left out when a single other account is configured", async () => {
+  const w = world();
+  try {
+    await withEnv({ SIGRANK_CLAUDE_DIRS: w.two }, () => assert.equal(notDefaultClaudeAccount(), true));
   } finally { w.done(); }
 });

@@ -27,7 +27,7 @@
 import { callTool, DEFAULT_API_BASE, pullActivePlatforms } from "../tools.mjs";
 import { cascade, classify, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mjs";
 import { ALL_PLATFORMS } from "../adapters.mjs";
-import { claudeVerifierEnv, severalClaudeAccounts } from "../adapters/claude-sources.mjs";
+import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { ensureIdentity, keystorePath } from "../keystore.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
@@ -435,7 +435,7 @@ async function ccusagePillars(platform = "claude") {
 }
 
 async function tokscalePillars(platform = "claude") {
-  if (severalClaudeAccounts(platform)) return null; // reads one account only
+  if (notDefaultClaudeAccount(platform)) return null; // reads one account only
   // Try the bundled tokscale CLI first (fresh data), fall back to saved report file.
   try {
     const raw = await execFileAsync(
@@ -534,7 +534,7 @@ function appPillars() {
 }
 
 async function tokenDashPillars() {
-  if (severalClaudeAccounts()) return null; // the database holds one account only
+  if (notDefaultClaudeAccount()) return null; // the database holds one account only
   const dbPath = path.join(os.homedir(), ".claude", "token-dashboard.db");
   if (!existsSync(dbPath)) return null;
   // Read directly with sqlite3 — DB created by Nate's token-dashboard (github.com/nateherkai/token-dashboard).

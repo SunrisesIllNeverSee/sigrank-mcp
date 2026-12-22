@@ -3405,14 +3405,17 @@ export async function runTui({
 
   // Integrity status: show the cached last result at once, refresh in a separate process
   // when stale (never blocks the TUI; lines read "not checked" until a result exists).
-  _integrityCache = readIntegrityCache();
-  refreshIntegrityInBackground(() => {
+  const loadIntegrity = () => {
     _integrityCache = readIntegrityCache();
-    redraw().catch(() => {});
-  });
+    refreshIntegrityInBackground(() => {
+      _integrityCache = readIntegrityCache();
+      redraw().catch(() => {});
+    });
+  };
 
   // ── Initial data load
   const loadAll = async () => {
+    loadIntegrity(); // again on every refresh: the account list may have changed
     // A2 (2026-06-27): paint the frame + a clear "reading your cascade…" status IMMEDIATELY,
     // BEFORE the await — so the very first thing on screen is the table header + a live status,
     // not a blank "loading dashboard…". renderDashboard tolerates this empty dashData (guarded).

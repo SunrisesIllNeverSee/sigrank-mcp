@@ -22,7 +22,7 @@ import { join, dirname, delimiter } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS, walkFiles } from "./index.mjs";
-import { claudeRootsFor, claudeVerifierEnv, defaultClaudeRoot, failUnreadable, isRateLimitProbe, severalClaudeAccounts } from "./claude-sources.mjs";
+import { claudeRootsFor, claudeVerifierEnv, defaultClaudeRoot, failUnreadable, isRateLimitProbe, notDefaultClaudeAccount } from "./claude-sources.mjs";
 import {
   TOKSCALE_CLIENT_MAP,
   TOKSCALE_SCAN_TIMEOUT_MS,
@@ -400,7 +400,10 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
     if (several) win.accounts = byAccount(labels, inWin, inP);
     // For the integrity population check. Not enumerable: ids are never printed, returned or sent.
     if (adapter.globalMessageIdDedup)
-      Object.defineProperty(win, "messageIds", { value: new Set(inWin.filter((m) => m.id && tokensIn(m)).map((m) => m.id)) });
+      Object.defineProperties(win, {
+        messageIds: { value: new Set(inWin.filter((m) => m.id && tokensIn(m)).map((m) => m.id)) },
+        readFrom: { value: roots },
+      });
     return win;
   });
 
@@ -755,7 +758,7 @@ async function _freshCcusage(platform = "claude") {
 // loop for up to 90 seconds, freezing the TUI completely (no key handling, no frame repaint).
 // Now uses execFile (async) so the TUI stays responsive during the scan.
 async function _freshTokendash(platform = "claude") {
-  if (severalClaudeAccounts()) return null; // the database holds one account only
+  if (notDefaultClaudeAccount()) return null; // the database holds one account only
   if (platform !== "claude") return null;
   const dbPath = join(homedir(), ".claude", "token-dashboard.db");
   // Read the token-dashboard DB directly with sqlite3 (no external python scan
@@ -797,7 +800,7 @@ async function _freshTokendash(platform = "claude") {
 // ASYNC FIX (2026-06-27): was execSync with a 60s timeout — blocked the event loop entirely.
 // Now uses execFile (async) so the TUI stays responsive.
 async function _freshTokscale(platform = "claude") {
-  if (severalClaudeAccounts(platform)) return null; // reads one account only
+  if (notDefaultClaudeAccount(platform)) return null; // reads one account only
   try {
     const raw = await execFileAsync(
       "tokscale",

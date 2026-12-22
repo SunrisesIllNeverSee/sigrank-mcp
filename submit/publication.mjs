@@ -99,6 +99,10 @@ export function evaluatePublication(pulled, local, opts = {}) {
   if (!pulled || pulled.source !== OTEL) return { eligible: true, reasons: [], blocked: [] };
   const windows = (pulled.windows || []).filter((w) => !opts.window || w.window === opts.window);
   if (!windows.length) return { eligible: false, reasons: ["collector returned no matching windows"], blocked: [] };
+  // The collector reports one total for every account, and the tolerances below could hide a
+  // small account it never saw. With several accounts, only our own logs can be published.
+  if (local?.accounts?.length > 1)
+    return { eligible: false, reasons: ["several Claude accounts are combined, and collector totals can't be checked per account"], blocked: windows.map((w) => w.window) };
   const per = windows.map((w) => ({ w: w.window, r: otelWindowReasons(w, local) }));
   const reasons = per.flatMap((x) => x.r);
   return { eligible: reasons.length === 0, reasons, blocked: per.filter((x) => x.r.length).map((x) => x.w) };
