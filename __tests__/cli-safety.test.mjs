@@ -59,6 +59,7 @@ function world({ enrolled = true } = {}) {
       SIGRANK_TEST_CAPTURE: capture, SIGRANK_NO_UPDATE_CHECK: "1",
     },
     requests: () => readFileSync(capture, "utf8").split("\n").filter(Boolean),
+    ccusage: () => (existsSync(`${capture}.exec`) ? readFileSync(`${capture}.exec`, "utf8").split("\n").filter(Boolean) : []),
     writes: () => readFileSync(capture, "utf8").split("\n").filter((l) => /^(POST|PUT|PATCH|DELETE) /.test(l)),
     done: () => rmSync(dir, { recursive: true, force: true }),
   };
@@ -273,7 +274,7 @@ async function inChild(argv, body, opts) {
     assert.equal(r.code, 0, r.stderr);
     const after = snapshot(w.home);
     const changed = [...after.filter((l) => !before.includes(l)), ...before.filter((l) => !after.includes(l))];
-    return { out: JSON.parse(r.stdout), writes: w.writes(), requests: w.requests(), changed };
+    return { out: JSON.parse(r.stdout), online: w.ccusage().filter((l) => !l.includes("--offline")), writes: w.writes(), requests: w.requests(), changed };
   } finally {
     w.done();
   }
@@ -333,6 +334,8 @@ describe("a dry run writes nothing", { concurrency: 4 }, () => {
           const r = await run(w, words(c), watch ? { killAfter: 8000 } : {});
           assert.deepEqual(w.writes(), []);
           assert.deepEqual(snapshot(w.home), before, r.stdout + r.stderr);
+          assert.deepEqual(w.ccusage().filter((l) => !l.includes("--offline")), [], "ccusage ran online");
+          if (enrolled === true && c.endsWith("multi")) assert.notEqual(w.ccusage().length, 0);
           if (enrolled !== true) assert.match(r.stdout, /not enrolled/i, r.stdout + r.stderr);
         } finally {
           w.done();
@@ -340,7 +343,7 @@ describe("a dry run writes nothing", { concurrency: 4 }, () => {
       });
     }
     test(`MCP submit_verified dry_run (enrolled: ${enrolled})`, async () => {
-      const { out, writes, changed } = await inChild([], `
+      const { out, writes, changed, online } = await inChild([], `
         const a = await callTool("submit_verified", { dry_run: true });
         const b = await callTool("submit_verified", { dry_run: true, confirm: true, platform: "multi" });
         await callTool("submit_verified", { dry_run: true, integrity: true });
@@ -349,6 +352,7 @@ describe("a dry run writes nothing", { concurrency: 4 }, () => {
       assert.equal(out[0], enrolled === true ? "dry_run" : "not_enrolled");
       assert.deepEqual(writes, []);
       assert.deepEqual(changed, []);
+      assert.deepEqual(online, [], "ccusage ran online");
     });
   }
   test("the update check and the omp cache do not write during a dry run", async () => {

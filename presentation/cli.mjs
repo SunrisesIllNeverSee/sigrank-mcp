@@ -52,6 +52,7 @@ import { existsSync, readFileSync } from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { ccusageArgs } from "../lib/send-guard.mjs";
 
 // Resolve local node_modules/.bin for bundled deps (ccusage, tokscale)
 const _pkgRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -390,7 +391,7 @@ async function ccusagePillars(platform = "claude") {
   try {
     const raw = await execFileAsync(
       "ccusage",
-      [platform, "daily", "--json"],
+      ccusageArgs([platform, "daily", "--json"]),
       15000,
       claudeVerifierEnv(platform),
     );

@@ -27,6 +27,7 @@ import {
   TOKSCALE_CLIENT_MAP,
   TOKSCALE_SCAN_TIMEOUT_MS,
 } from "../lib/constants.mjs";
+import { ccusageArgs } from "../lib/send-guard.mjs";
 
 const DAY_MS = 86_400_000;
 
@@ -707,7 +708,7 @@ async function _freshCcusage(platform = "claude") {
   try {
     const raw = await execFileAsync(
       "ccusage",
-      [platform, "daily", "--json"],
+      ccusageArgs([platform, "daily", "--json"]),
       15000,
       claudeVerifierEnv(platform),
     );
