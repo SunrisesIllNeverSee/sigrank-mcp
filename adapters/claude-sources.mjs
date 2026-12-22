@@ -106,18 +106,45 @@ export function claudeSources({ env = process.env, file = claudeSourcesFile() } 
   }
   const names = new Set();
   for (const k of kept) {
+    if (k.label.toLowerCase() === "shared") throw sourceError('"shared" is reserved for usage found in several accounts; use another label');
     if (names.has(k.label)) throw sourceError(`two Claude accounts share the label "${k.label}"; give each its own`);
     names.add(k.label);
   }
   return { origin: fromEnvList?.length ? "env" : "file", sources: kept.map(({ label, root }) => ({ label, root })) };
 }
 
-/** Normalise a caller's root (string, list of strings, or nothing) to [{ label, root }]. */
+/** True when the operator configured which Claude accounts to read (even if that config is broken). */
+export function claudeAccountsConfigured() {
+  try {
+    return claudeSources().origin !== "default";
+  } catch {
+    return true;
+  }
+}
+
+/** Raise a read failure for one path inside a configured account. A file that vanished mid-read is not one. */
+export function failUnreadable(path, e) {
+  if (e?.code === "ENOENT") return;
+  throw sourceError(
+    e?.code === "TOO_MANY_FILES"
+      ? `Claude logs under ${path}: ${e.message}. Set SIGRANK_MAX_JSONL_FILES higher; a cut-off read would undercount.`
+      : `Claude log ${path} cannot be read (${e?.code || "error"}). Nothing was counted, because the total would be missing it.`,
+  );
+}
+
+/**
+ * Normalise a caller's root (string, list of strings, or nothing) to [{ label, root, strict }].
+ * strict: these accounts were named explicitly, so anything unreadable inside them is an error.
+ * The single-account default keeps skipping unreadable files, as before.
+ */
 export function claudeRootsFor(root) {
-  if (root == null || root === "") return claudeSources().sources;
+  if (root == null || root === "") {
+    const { origin, sources } = claudeSources();
+    return sources.map((s) => ({ ...s, strict: origin !== "default" }));
+  }
   const list = Array.isArray(root) ? root : [root];
   if (!list.length || !list.every((r) => typeof r === "string" && r)) throw new TypeError("Claude logs root must be a folder path or a list of them");
-  return list.map((r, i) => ({ label: list.length === 1 ? "default" : `account ${i + 1}`, root: r }));
+  return list.map((r, i) => ({ label: list.length === 1 ? "default" : `account ${i + 1}`, root: r, strict: list.length > 1 }));
 }
 
 /**
@@ -150,6 +177,10 @@ export function severalClaudeAccounts(platform = "claude") {
   }
 }
 
+const PROBE_MAX_REPLY_CHARS = 40;
+const PROBE_MAX_OUTPUT = 1_000; // some probes think before they answer "ok"
+const PROBE_MAX_INPUT = 50_000;
+
 /** The agent record is written first, so only the head of a file decides whether to look further. */
 export const PROBE_HEAD = 4096;
 
@@ -160,12 +191,15 @@ export const PROBE_HEAD = 4096;
  * to read the plan's rate-limit headers: `claude -p "ok" --agent probe`. That is background
  * tooling, like the memory plugins EXCLUDE_TOOLING already drops, but it writes into an
  * ordinary project folder, so the path cannot identify it. All of these must hold: the
- * session's agent is "probe", nobody typed it in a terminal, and "ok" is the only thing asked.
+ * session's agent is "probe", nobody typed it in a terminal, "ok" is the only thing asked, and
+ * nothing was done: one reply of a word or two, no tool use, no more input than a bare prompt.
+ * An agent that happens to be called "probe" but does work is counted like any other.
  */
 export function isRateLimitProbe(text) {
   if (!text.slice(0, PROBE_HEAD).includes('"agentSetting":"probe"')) return false;
   let agent = false;
   let prompts = 0;
+  const replies = new Set();
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let r;
@@ -180,11 +214,22 @@ export function isRateLimitProbe(text) {
     }
     if (r?.type !== "user" && r?.type !== "assistant") continue;
     if (!r.entrypoint || r.entrypoint === "cli") return false; // typed in a terminal: the operator
-    if (r.type !== "user" || r.isMeta) continue;
+    if (r.type === "assistant") {
+      if (r.message?.model === "<synthetic>") continue; // the CLI's own note, e.g. a failed probe: nothing was used
+      const u = r.message?.usage || {};
+      const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+      if ((u.output_tokens || 0) > PROBE_MAX_OUTPUT || input > PROBE_MAX_INPUT) return false;
+      for (const b of Array.isArray(r.message?.content) ? r.message.content : []) {
+        if (b?.type === "text" ? String(b.text).length > PROBE_MAX_REPLY_CHARS : !/^(redacted_)?thinking$/.test(b?.type)) return false;
+      }
+      replies.add(r.message?.id);
+      continue;
+    }
+    if (r.isMeta) continue;
     const c = r.message?.content;
     const said = typeof c === "string" ? c : Array.isArray(c) && c.every((b) => b?.type === "text") ? c.map((b) => b.text).join("") : null;
     if (said !== "ok") return false;
     prompts++;
   }
-  return agent && prompts === 1;
+  return agent && prompts === 1 && replies.size <= 1;
 }

@@ -231,7 +231,7 @@ export async function handleSubmitVerified(args, ctx) {
   // usage than the snapshot carries, do not send one that says otherwise.
   if (integrityRun && !ctx.opts.adapter) {
     const off = targets
-      .map((w) => ({ window: w.window, ...populationMatch(w.pillars, integrityRun.coverage[w.window]) }))
+      .map((w) => ({ window: w.window, ...populationMatch(w, integrityRun.coverage[w.window]) }))
       .filter((m) => !m.match);
     if (off.length)
       return {

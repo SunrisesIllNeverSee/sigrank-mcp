@@ -22,7 +22,7 @@ import { join, dirname, delimiter } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS, walkFiles } from "./index.mjs";
-import { claudeRootsFor, claudeVerifierEnv, defaultClaudeRoot, isRateLimitProbe, severalClaudeAccounts } from "./claude-sources.mjs";
+import { claudeRootsFor, claudeVerifierEnv, defaultClaudeRoot, failUnreadable, isRateLimitProbe, severalClaudeAccounts } from "./claude-sources.mjs";
 import {
   TOKSCALE_CLIENT_MAP,
   TOKSCALE_SCAN_TIMEOUT_MS,
@@ -161,11 +161,12 @@ export const claudeAdapter = {
   defaultRoot: defaultClaudeRoot,
   rootsFor: claudeRootsFor,
   async *messages(root, stats) {
-    for await (const path of _walkJsonl(root)) {
+    for await (const path of _walkJsonl(root, { n: 0, onError: stats?.onError })) {
       let text;
       try {
         text = await readFile(path, "utf8");
-      } catch {
+      } catch (e) {
+        stats?.onError?.(path, e);
         continue;
       }
       const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
@@ -188,6 +189,7 @@ export const claudeAdapter = {
         if (!u || typeof u !== "object") continue;
         yield {
           id: m.id || null,
+          uuid: ev.uuid || null,
           sid: ev.sessionId || null,
           ts: ev.timestamp || ev.ts || null,
           input: Number(u.input_tokens) || 0,
@@ -211,11 +213,12 @@ export const claudeAdapter = {
    */
   async *prompts(root, stats) {
     const seen = new Set();
-    for await (const path of _walkJsonl(root)) {
+    for await (const path of _walkJsonl(root, { n: 0, onError: stats?.onError })) {
       let text;
       try {
         text = await readFile(path, "utf8");
-      } catch {
+      } catch (e) {
+        stats?.onError?.(path, e);
         if (stats) stats.unreadable = (stats.unreadable || 0) + 1; // counted, surfaced by tokenpull()
         continue;
       }
@@ -249,39 +252,46 @@ export const claudeAdapter = {
 
 const tokensIn = (m) => m.input + m.output + m.cacheCreate + m.cacheRead;
 
-/** Which of two copies of one billed Claude message to keep. Within a file the later record is
- *  the final snapshot. Across files (resumed, forked or copied transcripts, or the same session
- *  in two accounts) order means nothing: real numbers beat an all-zero copy, a finished reply
- *  beats a partial one, then the larger output wins. So the total never depends on file order. */
+/** Which of two copies of one billed Claude message to keep. Real numbers beat an all-zero copy
+ *  and a finished reply beats a partial one. Then, within a file, the later record is the final
+ *  snapshot; across files (resumed, forked or copied transcripts, or the same session in two
+ *  accounts) order means nothing, so the numbers decide (output first), and between equal
+ *  copies the earlier timestamp. The total never depends on file or account order. */
 function betterCopy(a, b) {
-  const ta = tokensIn(a);
-  const tb = tokensIn(b);
-  if (!ta !== !tb) return ta ? a : b;
-  if (a.src === b.src) return b;
+  if (!tokensIn(a) !== !tokensIn(b)) return tokensIn(a) ? a : b;
   if (!!a.done !== !!b.done) return a.done ? a : b;
-  return b.output > a.output ? b : a;
+  if (a.src === b.src) return b;
+  for (const k of ["output", "input", "cacheCreate", "cacheRead"])
+    if (a[k] !== b[k]) return a[k] > b[k] ? a : b;
+  return (Date.parse(b.ts) || Infinity) < (Date.parse(a.ts) || Infinity) ? b : a;
 }
+
+/** Identity of a Claude record that has no message id; null when nothing identifies it. */
+const copyKey = (m) =>
+  m.uuid ? `uuid|${m.uuid}` : m.sid && m.ts ? `rec|${m.sid}|${m.ts}|${m.input}|${m.output}|${m.cacheCreate}|${m.cacheRead}` : null;
 
 /**
  * readMessages(adapter, roots) → { msgs, files, stats }. One record per billed message.
  *
  * Dedup by message ID for adapters whose logs can copy one API message into forked
  * sessions; otherwise use (session_id, message_id) to preserve the adapter's native
- * session semantics, keeping the final snapshot. No-id records each get a unique key.
+ * session semantics, keeping the final snapshot. A Claude record without a message id is
+ * recognised by its record uuid, else by session, time and numbers, so a copied transcript
+ * is still counted once; for other adapters no-id records each get a unique key.
  * Each kept message carries `accounts`: the indexes of every root it was found in.
  */
-export async function readMessages(adapter, roots) {
+export async function readMessages(adapter, roots, { onError } = {}) {
   const seen = new Map();
   const files = new Set();
-  const stats = { probeFiles: 0 };
+  const stats = { probeFiles: 0, onError };
   let noId = 0;
   for (const [i, r] of roots.entries()) {
     for await (const raw of adapter.messages(r, stats)) {
       const msg = { ...raw, src: `${i}|${raw.file ?? ""}`, accounts: [i] };
       if (msg.file) files.add(msg.src);
-      const global = msg.id && adapter.globalMessageIdDedup;
+      const global = adapter.globalMessageIdDedup;
       const key = global
-        ? msg.id
+        ? msg.id || copyKey(msg) || `__noid_${noId++}`
         : msg.sid && msg.id
           ? `${msg.sid}|${msg.id}`
           : msg.id || `__noid_${noId++}`;
@@ -304,7 +314,7 @@ export async function readPrompts(adapter, roots, stats) {
   let n = 0;
   for (const [i, r] of roots.entries())
     for await (const p of adapter.prompts(r, stats)) {
-      const key = p.uuid || `__noid_${n++}`;
+      const key = p.uuid || (p.sid && p.ts ? `${p.sid}|${p.ts}` : `__noid_${n++}`);
       const old = byKey.get(key);
       if (!old) byKey.set(key, { ...p, accounts: [i] });
       else if (!old.accounts.includes(i)) old.accounts.push(i);
@@ -352,12 +362,13 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
   const nowMs =
     now == null ? Date.now() : typeof now === "number" ? now : Date.parse(now);
 
-  const { msgs, files, stats } = await readMessages(adapter, roots);
+  const onError = sources.some((x) => x.strict) ? failUnreadable : undefined;
+  const { msgs, files, stats } = await readMessages(adapter, roots, { onError });
 
   // Real turns + sessions (owner 2026-12-01: turn = A+B = one user prompt + the reply).
   // Only adapters that expose prompts() carry them; others keep the message-count proxy.
   const hasPrompts = typeof adapter.prompts === "function";
-  const promptStats = { unreadable: 0 };
+  const promptStats = { unreadable: 0, onError };
   const prompts = hasPrompts ? await readPrompts(adapter, roots, promptStats) : [];
 
   const windows = WINDOWS.map((w) => {
@@ -387,6 +398,9 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
       win.sessions = new Set(inP.map((p) => p.sid).filter(Boolean)).size;
     }
     if (several) win.accounts = byAccount(labels, inWin, inP);
+    // For the integrity population check. Not enumerable: ids are never printed, returned or sent.
+    if (adapter.globalMessageIdDedup)
+      Object.defineProperty(win, "messageIds", { value: new Set(inWin.filter((m) => m.id && tokensIn(m)).map((m) => m.id)) });
     return win;
   });
 

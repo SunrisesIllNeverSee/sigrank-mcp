@@ -32,6 +32,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { claudeAdapter, EXCLUDE_TOOLING, MAX_JSONL_FILES, readMessages, readPrompts } from "../adapters/tokenpull.mjs";
+import { failUnreadable } from "../adapters/claude-sources.mjs";
 import { geminiAdapter, walkFiles, roots as adapterRoots } from "../adapters/index.mjs";
 
 export const TURN_SERIES_CACHE_VERSION = 2;
@@ -43,6 +44,7 @@ const SUPPORTED = {
     max: MAX_JSONL_FILES,
     // Every configured Claude account (or the caller's root); EXCLUDE_TOOLING is applied to the relative path.
     roots: (root) => claudeAdapter.rootsFor(root).map((s) => s.root),
+    strict: (root) => claudeAdapter.rootsFor(root).some((s) => s.strict),
     skip: (rel) => EXCLUDE_TOOLING.test(rel),
   },
   gemini: {
@@ -120,9 +122,10 @@ function addMessage(turn, m) {
 }
 
 async function buildSessions(platform, root, rootList) {
-  const { adapter } = SUPPORTED[platform];
+  const { adapter, strict } = SUPPORTED[platform];
+  const onError = strict?.(root) ? failUnreadable : undefined;
   // Same reader and dedup rule as tokenpull(). geminiAdapter expands its own folder list.
-  const { msgs } = await readMessages(adapter, platform === "claude" ? rootList : [root || adapter.defaultRoot()]);
+  const { msgs } = await readMessages(adapter, platform === "claude" ? rootList : [root || adapter.defaultRoot()], { onError });
   const bySession = new Map(); // key -> events
   const push = (key, ev) => {
     if (!bySession.has(key)) bySession.set(key, []);
@@ -141,7 +144,7 @@ async function buildSessions(platform, root, rootList) {
       push(sid, { kind: 1, ts, m });
     }
     const lastPrompt = new Map();
-    for (const p of await readPrompts(adapter, rootList)) {
+    for (const p of await readPrompts(adapter, rootList, { onError })) {
       const sid = p.sid || "";
       let ts = toMs(p.ts);
       if (!ts) ts = lastPrompt.get(sid) || 0;

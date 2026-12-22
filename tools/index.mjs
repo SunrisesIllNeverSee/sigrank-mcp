@@ -20,7 +20,7 @@ import { TOOL_DEF as standardRecordTool, handleGetSigRankStandardRecord } from "
 import { TOOL_DEF as getLeaderboardTool, handleGetLeaderboard } from "./get-leaderboard.mjs";
 import { TOOL_DEF as getOperatorTool, handleGetOperator } from "./get-operator.mjs";
 import { TOOL_DEF as submitPasteTool, handleSubmitPaste } from "./submit-paste.mjs";
-import { severalClaudeAccounts } from "../adapters/claude-sources.mjs";
+import { claudeAccountsConfigured } from "../adapters/claude-sources.mjs";
 import { TOOL_DEF as tokenpullTool, handleTokenpull } from "./tokenpull.mjs";
 import { TOOL_DEF as tokenpullSubmitTool, handleTokenpullSubmit } from "./tokenpull-submit.mjs";
 import { TOOL_DEF as rankWindowsTool, handleRankWindows } from "./rank-windows.mjs";
@@ -178,7 +178,7 @@ export async function pullActivePlatforms({ platforms } = {}, opts = {}) {
   const detected = await detect().catch(() => null);
   if (detected && detected.length > 0) {
     // tokscale looks at one Claude folder; configured accounts are always read.
-    const found = severalClaudeAccounts() && !detected.includes("claude") ? [...detected, "claude"] : detected;
+    const found = claudeAccountsConfigured() && !detected.includes("claude") ? [...detected, "claude"] : detected;
     return _pullExplicit(withTokscaleBlind(found), opts);
   }
   // Fallback: tokscale not installed or failed → try all adapters (old behavior)

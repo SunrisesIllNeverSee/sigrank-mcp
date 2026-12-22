@@ -3,15 +3,15 @@
 // All data is synthetic and written to a temp folder.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, rmSync, chmodSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeSources, claudeVerifierEnv, isRateLimitProbe, severalClaudeAccounts } from "../adapters/claude-sources.mjs";
 import { tokenpull, tokenpullAny, claudeAdapter } from "../adapters/tokenpull.mjs";
 import { turnSeries } from "../analytics/turn-series.mjs";
-import { runIntegrity, populationMatch, sourcesKey } from "../lib/integrity.mjs";
-import { callTool } from "../tools.mjs";
+import { runIntegrity, populationMatch, sourcesKey, cacheEntry, readIntegrityCache, integrityCachePath, renderIntegrityBlock, statusLine } from "../lib/integrity.mjs";
+import { callTool, pullActivePlatforms } from "../tools.mjs";
 import { generateIdentity } from "../keystore.mjs";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
@@ -191,7 +191,7 @@ test("integrity reads the same usage as the snapshot, and says what was never co
     const pulled = await tokenpull({ root: w.roots, now: NOW });
     for (const k of ["7d", "30d", "90d", "all"]) {
       assert.deepEqual(run.coverage[k].transcript_pillars, win(pulled, k).pillars, k);
-      assert.deepEqual(populationMatch(win(pulled, k).pillars, run.coverage[k]), { match: true, differs: [] });
+      assert.deepEqual(populationMatch(win(pulled, k), run.coverage[k]), { match: true, differs: [] });
       assert.equal(run.reports[k].population.storedOnly, 1, "background tooling is out of the stored rows; a lost transcript is not");
       assert.equal(run.coverage[k].recorded_without_transcript, 1);
     }
@@ -201,7 +201,7 @@ test("integrity reads the same usage as the snapshot, and says what was never co
     assert.equal(c.confirmed_live, 2);
     assert.deepEqual(c.accounts.map((a) => [a.label, a.requests, a.confirmed_live]).sort(), [["account 1", 2, 0], ["account 2", 2, 2], ["shared", 1, 0]]);
     assert.match(c.note, /Incomplete history: 40%/);
-    assert.deepEqual(populationMatch({ input: 9e6, output: 269, cacheCreate: 1050, cacheRead: 10500 }, c).differs, ["input"]);
+    assert.deepEqual(populationMatch({ pillars: { ...FULL, input: 9e6 } }, c).differs, ["input"]);
   } finally { w.done(); }
 });
 
@@ -260,5 +260,125 @@ test("integrity worker: the cached result covers every configured account and is
     assert.equal(c.sources, sourcesKey(w.roots));
     assert.notEqual(c.sources, sourcesKey(w.roots[0]));
     assert.deepEqual(Object.keys(c.windows), ["7d", "30d", "90d", "all"]);
+  } finally { w.done(); }
+});
+
+// ── Unreadable logs, copies without ids, and what the checks are compared on ──
+
+test("unreadable folder or file inside a configured account stops every path; a vanished one does not", { skip: process.getuid?.() === 0 }, async () => {
+  const w = world();
+  const isRead = (e) => e.code === "SIGRANK_READ_FAILED";
+  const identity = { ...generateIdentity({ device_id: "1f0c9a4e-2b6d-4a1c-9e3f-7d5b2a8c4e10" }), codename: "TestOp", operator_id: "op_1" };
+  try {
+    for (const target of [join(w.roots[1], "-q"), join(w.roots[1], "-q/s2.jsonl")]) {
+      chmodSync(target, 0);
+      try {
+        await assert.rejects(tokenpull({ root: w.roots, now: NOW }), isRead);
+        await withEnv({ SIGRANK_CLAUDE_DIRS: `${w.one},${w.two}` }, async () => {
+          await assert.rejects(tokenpullAny("codex", { now: NOW }), isRead);
+          await assert.rejects(turnSeries({ platform: "claude", cache: false }), isRead);
+          let posts = 0;
+          const opts = { apiBase: "http://test.local", identity, now: NOW, fetchImpl: async () => { posts++; return new Response("{}"); } };
+          await assert.rejects(callTool("submit_verified", { confirm: true }, opts), isRead);
+          assert.equal(posts, 0);
+          const active = await pullActivePlatforms({}, { now: NOW, detectClients: async () => ["codex"] });
+          assert.ok(active.failed.some((f) => f.platform === "claude"), "auto-detection reports the account instead of dropping it");
+        });
+      } finally { chmodSync(target, 0o700); }
+    }
+    // The unconfigured single-account default keeps its old behaviour.
+    chmodSync(join(w.roots[0], "-p/s2.jsonl"), 0);
+    assert.equal(win(await tokenpull({ root: w.roots[0], now: NOW }), "all").messages, 2);
+  } finally { chmodSync(join(w.roots[0], "-p/s2.jsonl"), 0o600); w.done(); }
+});
+
+test("one configured account in another folder is found even when auto-detection misses Claude", async () => {
+  const w = world();
+  try {
+    await withEnv({ SIGRANK_CLAUDE_DIRS: w.two }, async () => {
+      const r = await pullActivePlatforms({}, { now: NOW, detectClients: async () => ["omp"] });
+      assert.ok(r.active.some((a) => a.platform === "claude"));
+    });
+  } finally { w.done(); }
+});
+
+test("copies without message ids or prompt uuids are counted once", async () => {
+  const w = world();
+  try {
+    const p = say("s9", 9, at(1)); delete p.uuid;
+    const a = reply("s9", 9, at(1, 1), [1, 2, 3, 4]); delete a.message.id; delete a.uuid;
+    const b = reply("s9", 10, at(1, 2), [5, 6, 7, 8]); delete b.message.id;
+    put(w.one, "-n/s9.jsonl", [p, a, b]);
+    put(w.two, "-n/s9.jsonl", [p, a, b]);
+    const all = win(await tokenpull({ root: w.roots, now: NOW }), "all");
+    assert.deepEqual(all.pillars, { input: 111, output: 277, cacheCreate: 1060, cacheRead: 10512 });
+    assert.equal(all.turns, 5);
+  } finally { w.done(); }
+});
+
+test("copies: finished beats a later unfinished one in the same file; equal outputs do not depend on order", async () => {
+  const one = async (files) => {
+    const dir = mkdtempSync(join(tmpdir(), "sig-copy2-"));
+    try {
+      files.forEach((recs, i) => put(dir, `-p/${i}.jsonl`, recs));
+      return win(await tokenpull({ root: join(dir, "projects"), now: NOW }), "all").pillars;
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const full = reply("s", 9, at(1), [7, 90, 70, 700]);
+  assert.deepEqual(await one([[full, reply("s", 9, at(1, 1), [7, 3, 70, 700], { partial: true })]]), { input: 7, output: 90, cacheCreate: 70, cacheRead: 700 });
+  const other = reply("s", 9, at(1), [9, 90, 60, 500]);
+  assert.deepEqual(await one([[full], [other]]), await one([[other], [full]]));
+});
+
+test("population check: a small account missing from the checks is caught, by id and by amount", async () => {
+  const w = world();
+  try {
+    const pulled = await tokenpull({ root: w.roots, now: NOW });
+    const less = await runIntegrity({ roots: [w.roots[0]], dataDir: join(w.dir, "none"), now: NOW });
+    const m = populationMatch(win(pulled, "all"), less.coverage.all);
+    assert.equal(m.match, false);
+    assert.ok(m.differs.includes("messages") && m.differs.includes("input"));
+    // Same amounts, different messages.
+    const swapped = { pillars: win(pulled, "all").pillars, messageIds: new Set(["x", "y", "z", "p", "q"]) };
+    const whole = await runIntegrity({ roots: w.roots, dataDir: join(w.dir, "none"), now: NOW });
+    assert.deepEqual(populationMatch(swapped, whole.coverage.all).differs, ["messages"]);
+    assert.ok(!/messageIds|msg_/.test(JSON.stringify([pulled, whole.coverage])), "ids are never part of any output");
+  } finally { w.done(); }
+});
+
+test("an agent called probe that does work is counted", () => {
+  const text = (rs) => rs.map((r) => JSON.stringify(r)).join("\n");
+  const [h, q, a] = probe(1);
+  const msg = (over, usage) => ({ ...a, message: { ...a.message, ...over, usage: { ...a.message.usage, ...usage } } });
+  assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "thinking", thinking: "" }, { type: "text", text: "ok" }] }, { output_tokens: 300 })])), true);
+  assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "text", text: "Here is the full report you asked for, with findings." }] })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, msg({ content: [{ type: "tool_use", name: "Bash" }] })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, msg({}, { output_tokens: 5000 })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, msg({}, { input_tokens: 200000 })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, a, msg({ id: "msg_other" })])), false);
+  assert.equal(isRateLimitProbe(text([h, q, msg({ model: "<synthetic>", content: [{ type: "text", text: "API Error: the request could not be completed" }] }, { input_tokens: 0, output_tokens: 0 })])), true, "a probe that failed");
+});
+
+test("TUI cache: hidden once the account list changes, and incomplete history is visible", async () => {
+  const w = world();
+  try {
+    const run = await runIntegrity({ roots: w.roots, dataDir: join(w.dir, "none"), now: NOW });
+    const windows = Object.fromEntries(Object.entries(run.reports).map(([k, r]) => [k, cacheEntry(r, run.coverage[k])]));
+    const dir = join(w.dir, "cache");
+    mkdirSync(dir);
+    await withEnv({ SIGRANK_CLAUDE_DIRS: `${w.one},${w.two}` }, () => {
+      writeFileSync(integrityCachePath(dir), JSON.stringify({ at: NOW, sources: sourcesKey(), windows }));
+      const c = readIntegrityCache(dir);
+      assert.match(renderIntegrityBlock(c, { now: NOW }).at(-1), /^live\s+0%\s+0%\s+0%\s+0%/);
+      assert.match(statusLine(c, "7d"), /incomplete history, 0% confirmed live/);
+    });
+    await withEnv({ SIGRANK_CLAUDE_DIRS: w.one }, () => assert.equal(readIntegrityCache(dir), null));
+  } finally { w.done(); }
+});
+
+test("the label shared is reserved", () => {
+  const w = world();
+  try {
+    assert.throws(() => claudeSources({ env: { SIGRANK_CLAUDE_DIRS: `Shared=${w.one},b=${w.two}` } }), /reserved/);
   } finally { w.done(); }
 });
