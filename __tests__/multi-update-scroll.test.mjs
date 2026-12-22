@@ -60,7 +60,10 @@ const run = async (tool, args, pull) => {
 
 for (const tool of ["submit_verified", "tokenpull", "tokenpull_submit"]) {
   test(`${tool} multi: a platform whose read throws aborts, naming it`, async () => {
-    const args = { platform: "multi", confirm: true, dry_run: tool !== "tokenpull", codename: "TestOperator" };
+    // submit_verified takes its name from the keystore and refuses a codename argument
+    const args = tool === "submit_verified"
+      ? { platform: "multi", confirm: true, dry_run: true }
+      : { platform: "multi", confirm: true, dry_run: tool !== "tokenpull", codename: "TestOperator" };
     const { out, posts } = await run(tool, args, async (p) => {
       if (p === "devin") throw readFailed("sqlite read of x failed: timed out after 60s");
       if (p === "claude" || p === "codex") return data(p);
@@ -75,7 +78,10 @@ for (const tool of ["submit_verified", "tokenpull", "tokenpull_submit"]) {
   });
 
   test(`${tool} multi: platforms with zero data are skipped as before`, async () => {
-    const args = { platform: "multi", confirm: true, dry_run: tool !== "tokenpull", codename: "TestOperator" };
+    // submit_verified takes its name from the keystore and refuses a codename argument
+    const args = tool === "submit_verified"
+      ? { platform: "multi", confirm: true, dry_run: true }
+      : { platform: "multi", confirm: true, dry_run: tool !== "tokenpull", codename: "TestOperator" };
     const { out } = await run(tool, args, async (p) => {
       if (p === "claude" || p === "codex") return data(p);
       if (p === "other") throw new Error("other adapter: cannot read /stale/path — check SIGRANK_OTHER_PATH");

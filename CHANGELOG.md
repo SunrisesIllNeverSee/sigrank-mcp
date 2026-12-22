@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+* `--help`, `-h` and `help` now print help anywhere on a command line. `sigrank submit --help` used to publish.
+* `submit`, `watch`, `enroll`, `proxy`, `tui`, `start`/`run` and `hook` check every argument first. A misspelled or invalid one (for example `--dry-rnu`) exits 2 and nothing is sent or changed, where it used to be ignored.
+* `--dry-run` blocks every send, including `watch --submit --dry-run`, which used to publish.
+* The `submit_verified`, `watch_tokenpull` and `enroll` MCP tools refuse unknown or mistyped properties such as `dryRun`.
+
 ## 2.0.2
 
 ### Several Claude accounts, one operator

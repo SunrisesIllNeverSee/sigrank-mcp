@@ -147,7 +147,11 @@ async function exportStandardRecord() {
   process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
 }
 
-if (cmd === "standard") {
+const { isHelpRequest } = await import("../lib/cli-args.mjs");
+
+if (isHelpRequest(args)) {
+  await (await import("../presentation/cli.mjs")).showHelp();
+} else if (cmd === "standard") {
   await printStandard();
 } else if (cmd === "status") {
   try {

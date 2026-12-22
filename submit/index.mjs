@@ -14,6 +14,7 @@
 import { snapshotHash, signPayload } from "../identity/sign.mjs";
 import { preflight } from "./preflight.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
+import { dryRunRequested } from "../lib/send-guard.mjs";
 import { validateApiBase } from "../tools/_helpers.mjs";
 import {
   TERMS_VERSION,
@@ -318,7 +319,7 @@ export async function submitSignedWindow(
   // Dry run: build + sign exactly as a real publish, then STOP before the POST.
   // Returns the exact payload that would be sent — the privacy proof ("token
   // counts only") is inspectable, and nothing touches the network.
-  if (opts.dryRun) {
+  if (opts.dryRun || dryRunRequested()) {
     return {
       status: "dry_run",
       window: WINDOW_TYPE[windowKey] || windowKey,

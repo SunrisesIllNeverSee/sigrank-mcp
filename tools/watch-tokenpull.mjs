@@ -7,6 +7,7 @@ import { narrate } from "../presentation/narrate.mjs";
 import { ALL_PLATFORMS } from "../adapters/index.mjs";
 import { ensureIdentity } from "../identity/keystore.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
+import { assertToolArgs } from "../lib/tool-args.mjs";
 import { TOKENPULL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { normalizeSource, sourceMarker } from "../adapters/otel.mjs";
 import { evaluatePublication, measureWindow, publicationFields } from "../submit/publication.mjs";
@@ -27,6 +28,7 @@ export const TOOL_DEF = {
   },
   inputSchema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       platform: {
         type: "string",
@@ -66,6 +68,7 @@ export const TOOL_DEF = {
 };
 
 export async function handleWatchTokenpull(args, ctx) {
+  assertToolArgs(TOOL_DEF, args);
   // Poll the local token logs at a configurable interval and return the cascade
   // diff whenever new sessions appear. One poll cycle per MCP call — the client
   // is responsible for re-calling at the desired cadence (MCP tools are stateless;

@@ -5,6 +5,8 @@
 import { ensureIdentity, recordEnrollment } from "../identity/keystore.mjs";
 import { ENROLL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { TERMS_VERSION, PRIVACY_VERSION } from "../lib/constants.mjs";
+import { assertToolArgs } from "../lib/tool-args.mjs";
+import { dryRunRequested } from "../lib/send-guard.mjs";
 
 export const TOOL_DEF = {
   name: "enroll",
@@ -18,6 +20,7 @@ export const TOOL_DEF = {
   },
   inputSchema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       code: {
         type: "string",
@@ -38,6 +41,8 @@ export const TOOL_DEF = {
 export async function handleEnroll(args, ctx) {
   // Redeem a web connect code → bind this device. Generates/loads the local keypair;
   // sends ONLY the public key. operator binding happens server-side from the code row.
+  assertToolArgs(TOOL_DEF, args);
+  if (dryRunRequested()) return { status: "dry_run", detail: "Nothing sent: enrollment has no dry run." };
   const code = String(args?.code || "").trim();
   if (!code)
     throw new Error(

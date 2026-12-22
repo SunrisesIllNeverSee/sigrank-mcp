@@ -5,6 +5,7 @@
 import { ALL_PLATFORMS } from "../adapters/index.mjs";
 import { ensureIdentity } from "../identity/keystore.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
+import { assertToolArgs } from "../lib/tool-args.mjs";
 import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { accountsOf, collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
@@ -31,6 +32,7 @@ export const TOOL_DEF = {
   },
   inputSchema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       window: {
         type: "string",
@@ -70,6 +72,7 @@ export const TOOL_DEF = {
 };
 
 export async function handleSubmitVerified(args, ctx) {
+  assertToolArgs(TOOL_DEF, args);
   // The enrolled, signed publish path → /api/v1/snapshots (only verified rows rank).
   const id = ctx.opts.identity || ensureIdentity();
   if (!id.codename || !id.operator_id) {

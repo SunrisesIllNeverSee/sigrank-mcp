@@ -32,6 +32,7 @@ import { ensureIdentity, keystorePath } from "../keystore.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { submitSignedWindow } from "../submit.mjs";
+import { isHelpRequest, parseCli, reportUsageError, UsageError } from "../lib/cli-args.mjs";
 import {
   normalizeSource,
   otelBaseUrl,
@@ -850,6 +851,7 @@ async function runWatch({
   refresh = 30,
   submit = false,
   source = "transcripts",
+  dryRun = false,
 } = {}) {
   if (submit && source !== "transcripts") throw new Error("OTEL is preview-only; use --source transcripts to publish.");
   let lines = 0;
@@ -957,7 +959,7 @@ async function runWatch({
               ww.pillars,
               ww.messages,
               id,
-              { platform: plat, turns: ww.turns, sessions: ww.sessions },
+              { platform: plat, turns: ww.turns, sessions: ww.sessions, dryRun },
             );
             // Pass 6: gate the ✓ on r.ranked (verified + persisted), NOT on
             // r.status === "received". An unenrolled/revoked device gets HTTP
@@ -966,7 +968,9 @@ async function runWatch({
             // Mirrors the isRankedAck() predicate used by every submit path.
             lastSubmitMsg.set(
               key,
-              r.ranked
+              r.status === "dry_run"
+                ? gold("◇ dry run · nothing sent")
+                : r.ranked
                 ? green(`✓ tier=${r.verification_tier || "—"} (ranked)`)
                 : red(
                     `✗ ${r.reason || r.status || "not ranked"}${r.verification_tier ? ` (tier=${r.verification_tier})` : ""}`,
@@ -1543,7 +1547,7 @@ async function runSigRank() {
 
 // ── HELP ─────────────────────────────────────────────────────────────────────
 
-async function showHelp() {
+export async function showHelp() {
   const { createRequire } = await import("module");
   const pkg = createRequire(import.meta.url)("../package.json");
   writeln();
@@ -1752,7 +1756,7 @@ async function runEnroll({ label } = {}) {
 }
 
 // ── submit: publish your verified (signed) runs to the board (D7 §5/§8) ─────────
-async function runSubmit({ platform = "claude", window, source = "transcripts" } = {}) {
+async function runSubmit({ platform = "claude", window, source = "transcripts", dryRun = false } = {}) {
   const id = ensureIdentity();
   if (!id.codename || !id.operator_id) {
     writeln(
@@ -1772,7 +1776,7 @@ async function runSubmit({ platform = "claude", window, source = "transcripts" }
     out = await callTool("submit_verified", {
       platform,
       window: typeof window === "string" ? window : undefined,
-      dry_run: process.argv.includes("--dry-run"),
+      dry_run: dryRun,
       confirm: true, // explicit CLI invocation is the confirmation
       source,
     });
@@ -1862,6 +1866,18 @@ export async function runCli(argv) {
   const args = argv.slice(2); // strip 'node' + script path
   const cmd = args[0];
 
+  // Help wins over everything, before anything is read, written or sent.
+  if (isHelpRequest(args)) return showHelp();
+
+  // Commands that can send or change something accept only what they document.
+  let strict;
+  try {
+    strict = parseCli(args);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    return reportUsageError(e);
+  }
+
   // parse --key value AND --key=value flags. E4: validate against the known set and warn
   // (don't crash) on anything unknown, so a typo'd flag is visible instead of silently ignored.
   const KNOWN_FLAGS = new Set([
@@ -1879,8 +1895,8 @@ export async function runCli(argv) {
     "port",
     "source",
   ]);
-  const flags = {};
-  for (let i = 1; i < args.length; i++) {
+  const flags = { ...strict };
+  for (let i = 1; !strict && i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith("--")) continue;
     const body = a.slice(2);
@@ -1959,6 +1975,7 @@ export async function runCli(argv) {
         refresh: Number(flags.refresh) || 30,
         submit: flags.submit === true || flags.submit === "true",
         source: normalizeSource(flags.source),
+        dryRun: flags["dry-run"] === true,
       });
     } else if (cmd === "proxy") {
       await runProxy({ port: flags.port ?? 8787 });
@@ -1974,9 +1991,8 @@ export async function runCli(argv) {
         platform: flags.platform ?? "claude",
         window: flags.window,
         source: normalizeSource(flags.source),
+        dryRun: flags["dry-run"] === true,
       });
-    } else if (cmd === "--help" || cmd === "-h" || cmd === "help") {
-      await showHelp();
     } else if (cmd === "--version" || cmd === "-v") {
       const { createRequire } = await import("module");
       const req = createRequire(import.meta.url);
@@ -1985,12 +2001,6 @@ export async function runCli(argv) {
     } else if (!cmd || cmd === "start" || cmd === "run") {
       // default: full unified view
       await runSigRank();
-    } else {
-      // unknown command: show help + exit non-zero so typos fail loudly (index.mjs now
-      // routes ALL arg'd invocations here instead of falling through to the MCP server)
-      writeln(red(`\n  ✗ unknown command: ${cmd}`));
-      await showHelp();
-      process.exit(2);
     }
     await printUpdateNotice();
   } catch (e) {
