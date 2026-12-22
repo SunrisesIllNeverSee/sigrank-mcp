@@ -378,6 +378,69 @@ describe("a dry run writes nothing", { concurrency: 4 }, () => {
   });
 });
 
+// ── collector source on a platform the collector does not cover ──────────────
+const CODEX_ADAPTER = `{
+  platform: "codex",
+  defaultRoot: () => "/mockcodex",
+  async *records() {
+    yield { ts: new Date(Date.now() - 3600_000).toISOString(), output: 100, cacheRead: 1000, uncached: 50, file: "a" };
+  },
+}`;
+
+for (const enrolled of [true, false, "incomplete"]) {
+  test(`watch_tokenpull never publishes transcripts for a collector source on codex (enrolled: ${enrolled})`, async () => {
+    const { out, writes, changed } = await inChild([], `
+      const adapter = ${CODEX_ADAPTER};
+      const args = { platform: "codex", submit: true, confirm: true };
+      const out = [];
+      for (const [extra, opts] of [
+        [{ source: "otel" }, {}], [{ source: "auto" }, {}], [{}, { source: "otel" }], [{}, { source: "auto" }],
+      ]) {
+        const r = await callTool("watch_tokenpull", { ...args, ...extra }, { adapter, ...opts });
+        out.push([r.auth_submit.status, r.auth_submit.reason]);
+      }
+      process.stdout.write(JSON.stringify(out));
+    `, { enrolled });
+    assert.deepEqual(out, Array(4).fill(["error", "otel_preview_only"]));
+    assert.deepEqual(writes, []);
+    assert.deepEqual(changed, []);
+  });
+}
+
+test("watch_tokenpull on codex still previews a collector source and publishes transcripts", async () => {
+  const { out, writes } = await inChild([], `
+    const adapter = ${CODEX_ADAPTER};
+    const preview = await callTool("watch_tokenpull", { platform: "codex", source: "otel" }, { adapter });
+    const unconfirmed = await callTool("watch_tokenpull", { platform: "codex", source: "otel", submit: true }, { adapter });
+    const sent = await callTool("watch_tokenpull", { platform: "codex", source: "transcripts", submit: true, confirm: true }, { adapter });
+    process.stdout.write(JSON.stringify([preview.auth_submit, unconfirmed.auth_submit.status, sent.auth_submit.status]));
+  `);
+  assert.deepEqual(out, [null, "confirmation_required", "received"]);
+  assert.equal(writes.length, 1);
+});
+
+// ── commands the bin shim handles ────────────────────────────────────────────
+test("export without --standard is a usage error", async () => {
+  for (const c of ["export", "export --standrad", "export --json"]) {
+    const r = await refused(words(c));
+    assert.match(r.stderr, /--standard/);
+  }
+});
+
+test("export --standard, standard, status, summary and hook still work", async () => {
+  const w = world();
+  try {
+    for (const c of ["export --standard", "standard", "status", "summary", "hook install-git", "hook uninstall-git"]) {
+      const r = await run(w, words(c));
+      assert.equal(r.code, 0, `${c}\n${r.stdout}\n${r.stderr}`);
+      assert.notEqual(r.stdout.trim(), "", c);
+    }
+    assert.deepEqual(w.writes(), []);
+  } finally {
+    w.done();
+  }
+});
+
 // ── numeric limits ───────────────────────────────────────────────────────────
 test("watch_tokenpull refuses an out-of-range interval_s instead of clamping it", async () => {
   const { out, writes } = await inChild([], `

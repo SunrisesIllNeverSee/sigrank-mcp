@@ -9,6 +9,7 @@
 * `--dry-run` blocks every send, including `watch --submit --dry-run`, which used to publish. A dry run (CLI or `submit_verified`) also creates and changes nothing on disk: no identity, no cache, no update check.
 * Repeated options, `tui` developer options without their mode, an `interval_s` below 10 and anything that is not a `SIGR-XXXXX-XXXXX-XXXXX` connect code are refused.
 * The `submit_verified`, `watch_tokenpull` and `enroll` MCP tools refuse unknown or mistyped properties such as `dryRun`.
+* `watch_tokenpull` no longer publishes when `source: otel` or `auto` is asked for a platform other than Claude (the collector is Claude-only); it used to publish transcript data instead. `submit_verified` already refused this.
 
 ## 2.0.2
 

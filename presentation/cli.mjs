@@ -2016,6 +2016,16 @@ export async function runCli(argv) {
     } else if (!cmd || cmd === "start" || cmd === "run") {
       // default: full unified view
       await runSigRank();
+    } else {
+      // parseCli knows commands that only bin/sigrank.mjs handles; reaching here with
+      // one (`export` without --standard) must not look like success.
+      return reportUsageError(
+        new UsageError(
+          cmd === "export"
+            ? "export: only the standard record can be exported; run `sigrank export --standard`"
+            : `"${cmd}" is not available from this entry point; run it with the sigrank command`,
+        ),
+      );
     }
     await printUpdateNotice();
   } catch (e) {

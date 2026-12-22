@@ -109,6 +109,11 @@ export async function handleWatchTokenpull(args, ctx) {
       detail:
         "watch_tokenpull with submit:true publishes to the public board. Ask the user for approval, then call again with confirm: true.",
     };
+  } else if (args?.submit === true && source !== "transcripts" && platform !== "claude") {
+    // Same refusal as submit_verified: the adapter falls back to transcripts for these
+    // platforms, so the caller's collector request must not publish. Checked before any
+    // identity is read, created or repaired.
+    auth_submit = { status: "error", reason: "otel_preview_only", detail: "The collector source is Claude-only; use source: transcripts for other platforms." };
   } else if (args?.submit === true && !pub.eligible) {
     auth_submit = { status: "error", reason: "otel_preview_only", detail: `Collector data is not publication-verified (blocked: ${pub.blocked.join(", ") || watchWindow}): ${pub.reasons.join("; ")}. Fix the collector, or use source: transcripts.`, blockers: pub.reasons };
   } else if (args?.submit === true) {
