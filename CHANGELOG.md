@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.2
+
+### Several Claude accounts, one operator
+
+* List your Claude config folders in `~/.sigrank-mcp/claude-sources.json` or `SIGRANK_CLAUDE_DIRS` and they are read as one operator in the CLI, MCP tools, TUI and submissions. Nothing changes if you don't.
+* Each message is counted once across accounts, resumed sessions and copied transcripts. A per-account split is returned locally and never submitted. A listed folder that can't be read stops the pull instead of shrinking the total.
+* `check_integrity` and the `integrity` block read exactly the logs the snapshot was built from, and `submit_verified` refuses to send a block that doesn't match. New `live_coverage` shows how much of each window the local collector also recorded.
+
+### Fixes
+
+* Claude: an all-zero or unfinished copy of a message in a later file no longer replaces the finished one. Totals can rise slightly.
+* Claude: sessions that a usage plugin starts only to read rate limits (agent `probe`, prompt "ok") are excluded as background tooling. Input, turns and sessions can drop for people who had such a plugin.
+* Codex and Devin estimates no longer fall back silently to the default ratio when a configured Claude folder can't be read.
+
 ## 2.0.0 (unreleased)
 
 npm `sigrank` and both MCP Registry entries move to 2.0.0 together and stay in step from here (see VERSIONING_RULESET.md). Changes since 1.0.54:

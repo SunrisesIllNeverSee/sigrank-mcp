@@ -68,6 +68,9 @@ jobs:
       - name: MCP stdio contract (tools/prompts/resources/routing/stdout purity)
         run: node --test __tests__/mcp-stdio.test.mjs
 
+      - name: Claude accounts and integrity population
+        run: node --test __tests__/claude-accounts.test.mjs __tests__/integrity.test.mjs
+
       - name: Version format check (3-digit ruleset)
         run: node scripts/check-version.mjs
 

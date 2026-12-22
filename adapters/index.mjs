@@ -59,17 +59,23 @@ const DAY_MS = 86_400_000; // shared with tokenpull.mjs but kept local to avoid 
 /** Recursively yield every file whose name matches `pred` under dir (skips
  *  symlink dirs, stops after `max` files). Exported so adapters/tokenpull.mjs
  *  can reuse it instead of maintaining a second near-identical walker
+ *  `counter.onError(path, error)`, when given, hears about folders that could not be
+ *  listed and about a tree cut off at `max`; the walk itself goes on either way.
  *  (_walkJsonl) — the two had drifted on the symlink-skip + max-files guards. */
 export async function* walkFiles(dir, pred, counter = { n: 0 }, max = 10_000) {
   if (counter.n >= max) return;
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (e) {
+    counter.onError?.(dir, e);
     return;
   }
   for (const e of entries) {
-    if (counter.n >= max) return;
+    if (counter.n >= max) {
+      counter.onError?.(dir, Object.assign(new Error(`more than ${max} files`), { code: "TOO_MANY_FILES" }));
+      return;
+    }
     const full = join(dir, e.name);
     if (e.isSymbolicLink()) continue;
     if (e.isDirectory()) {

@@ -6,10 +6,10 @@ import { ALL_PLATFORMS } from "../adapters/index.mjs";
 import { ensureIdentity } from "../identity/keystore.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
 import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
-import { collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
+import { accountsOf, collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
 import { _computeReportBlock } from "./_report.mjs";
-import { runIntegrity, integrityBlock, INTEGRITY_SERVER_ACCEPTS } from "../lib/integrity.mjs";
+import { runIntegrity, integrityBlock, populationMatch, INTEGRITY_SERVER_ACCEPTS } from "../lib/integrity.mjs";
 import { normalizeSource, OTEL_SOURCE_TAG } from "../adapters/otel.mjs";
 import {
   evaluatePublication,
@@ -90,7 +90,9 @@ export async function handleSubmitVerified(args, ctx) {
   if (source !== "transcripts" && platform !== "claude") {
     return { status: "error", reason: "otel_preview_only", detail: "The collector source is Claude-only; use source: transcripts for other platforms and multi.", windows: [] };
   }
-  const pullOpts = { ...ctx.opts, source };
+  // One clock for the pull, the integrity run and the payload, so they cover the same window.
+  const now = ctx.opts.now ?? Date.now();
+  const pullOpts = { ...ctx.opts, source, now };
 
   // Optional integrity block (default off). Claude transcripts only: the checks read
   // Claude Code logs, so a block on another platform or on the combined cascade would
@@ -114,7 +116,7 @@ export async function handleSubmitVerified(args, ctx) {
         windows: args?.window ? [args.window] : undefined,
         roots: ctx.opts.integrity?.roots,
         dataDir: ctx.opts.integrity?.dataDir,
-        now: ctx.opts.now,
+        now,
       });
     } catch (e) {
       return { status: "error", reason: "integrity_failed", detail: `Integrity checks failed to run: ${e.message}. Nothing was sent; retry, or submit without integrity.`, windows: [] };
@@ -180,7 +182,7 @@ export async function handleSubmitVerified(args, ctx) {
         apiBase: ctx.apiBase,
         fetchImpl: ctx.doFetch,
         platform: "multi",
-        now: ctx.opts.now,
+        now,
         dryRun: !!args?.dry_run,
         force: !!ctx.opts.force,
         report,
@@ -199,6 +201,7 @@ export async function handleSubmitVerified(args, ctx) {
       codename: id.codename,
       operator_id: id.operator_id,
       sources: detected.map((d) => d.platform),
+      ...accountsOf(detected),
       windows: out,
     };
   }
@@ -224,6 +227,20 @@ export async function handleSubmitVerified(args, ctx) {
   const targets = args?.window
     ? pulled.windows.filter((w) => w.window === args.window)
     : pulled.windows;
+  // An integrity block vouches for the snapshot it travels with. If the checks saw different
+  // usage than the snapshot carries, do not send one that says otherwise.
+  if (integrityRun && !ctx.opts.adapter) {
+    const off = targets
+      .map((w) => ({ window: w.window, ...populationMatch(w, integrityRun.coverage[w.window]) }))
+      .filter((m) => !m.match);
+    if (off.length)
+      return {
+        status: "error",
+        reason: "integrity_population_mismatch",
+        detail: `The integrity checks and this snapshot do not cover the same usage (${off.map((m) => `${m.window}: ${m.differs.join("/")}`).join("; ")}). Nothing was sent; retry, or submit without integrity.`,
+        windows: [],
+      };
+  }
   const out = [];
   for (const w of targets) {
     // Compute the cascade report block (mode + badges + health) for this window.
@@ -233,7 +250,7 @@ export async function handleSubmitVerified(args, ctx) {
       apiBase: ctx.apiBase,
       fetchImpl: ctx.doFetch,
       platform: pulled.platform,
-      now: ctx.opts.now,
+      now,
       dryRun: !!args?.dry_run,
       force: !!ctx.opts.force,
       report,
@@ -251,6 +268,8 @@ export async function handleSubmitVerified(args, ctx) {
       pillars: w.pillars,
       turns_source: measureWindow(w, local).turns_source,
       ...(pulled.source === OTEL_SOURCE_TAG ? { source_meta: otelSubmissionMeta(w) } : {}),
+      ...(w.accounts ? { accounts: w.accounts } : {}), // local result only; never in the payload
+      ...(integrityRun ? { live_coverage: integrityRun.coverage[w.window] } : {}),
       ...r,
     });
   }
@@ -260,6 +279,7 @@ export async function handleSubmitVerified(args, ctx) {
     operator_id: id.operator_id,
     generatedAt: pulled.generatedAt,
     source: pulled.source,
+    ...accountsOf([pulled]),
     ...publicationFields(pulled, pub),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
     windows: out,

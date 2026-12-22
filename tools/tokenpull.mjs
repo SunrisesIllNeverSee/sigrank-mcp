@@ -7,7 +7,7 @@ import { cascade } from "../analytics/cascade.mjs";
 import { narrate } from "../presentation/narrate.mjs";
 import { ALL_PLATFORMS } from "../adapters/index.mjs";
 import { TOKENPULL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
-import { collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
+import { accountsOf, collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform } from "./_helpers.mjs";
 
 export const TOOL_DEF = {
@@ -75,6 +75,7 @@ export async function handleTokenpull(args, ctx) {
       platform: "multi",
       estimated: true,
       sources: detected.map((d) => d.platform),
+      ...accountsOf(detected),
       windows,
     };
   }
@@ -88,6 +89,7 @@ export async function handleTokenpull(args, ctx) {
       pillars: w.pillars,
       cascade: c,
       card: narrate(c, `${w.window} ${platform}`),
+      ...(w.accounts ? { accounts: w.accounts } : {}),
     };
   });
   return {
@@ -98,6 +100,8 @@ export async function handleTokenpull(args, ctx) {
     ...(pulled.source ? { source: pulled.source } : {}),
     ...publicationFields(pulled),
     ...(pulled.otelFallback ? { otel_fallback: pulled.otelFallback } : {}),
+    ...accountsOf([pulled]),
+    ...(pulled.excludedTooling?.length ? { excluded_tooling: pulled.excludedTooling.length } : {}),
     files: pulled.files,
     totalMessages: pulled.totalMessages,
     windows,

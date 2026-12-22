@@ -22,6 +22,7 @@ import { join, dirname, delimiter } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ADAPTERS, walkFiles } from "./index.mjs";
+import { claudeRootsFor, claudeVerifierEnv, defaultClaudeRoot, failUnreadable, isRateLimitProbe, notDefaultClaudeAccount } from "./claude-sources.mjs";
 import {
   TOKSCALE_CLIENT_MAP,
   TOKSCALE_SCAN_TIMEOUT_MS,
@@ -43,7 +44,7 @@ const _envPath = `${_localBin}${process.env.PATH ? delimiter + process.env.PATH 
 // Returns stdout as a string. Rejects on error or timeout (caller catches → null).
 // BIN FIX (2026-06-27): PATH includes local node_modules/.bin so bundled deps
 // (ccusage, tokscale) are found even when sigrank isn't globally installed.
-function execFileAsync(cmd, args, timeoutMs) {
+function execFileAsync(cmd, args, timeoutMs, extraEnv) {
   return new Promise((resolve, reject) => {
     // NOTE: execFile does not accept a `stdio` option (it always pipes + buffers
     // stdout/stderr against maxBuffer) — a previous `stdio` key here was silently ignored.
@@ -53,7 +54,7 @@ function execFileAsync(cmd, args, timeoutMs) {
       {
         timeout: timeoutMs,
         maxBuffer: 10 * 1024 * 1024,
-        env: { ...process.env, PATH: _envPath },
+        env: { ...process.env, ...extraEnv, PATH: _envPath },
       },
       (err, stdout) => {
         if (err) reject(err);
@@ -149,24 +150,30 @@ export function typedPrompt(rec) {
 
 /**
  * Claude Code adapter. Yields one record per billed assistant message:
- * { id, sid, ts, input, output, cacheCreate, cacheRead, file }. Walks
- * ~/.claude/projects RECURSIVELY (incl. subagents/) and carries sessionId so the
- * caller can dedup by (session_id, message_id) like token-dashboard.
+ * { id, sid, ts, input, output, cacheCreate, cacheRead, done, file }. Walks ONE
+ * transcripts folder RECURSIVELY (incl. subagents/). An operator can have several
+ * (one per Claude account, see claude-sources.mjs); tokenpull() reads each and dedupes
+ * across all of them by message id.
  */
 export const claudeAdapter = {
   platform: "claude",
   globalMessageIdDedup: true,
-  defaultRoot: () => join(homedir(), ".claude", "projects"),
-  async *messages(root) {
-    for await (const path of _walkJsonl(root)) {
+  defaultRoot: defaultClaudeRoot,
+  rootsFor: claudeRootsFor,
+  async *messages(root, stats) {
+    for await (const path of _walkJsonl(root, { n: 0, onError: stats?.onError })) {
       let text;
       try {
         text = await readFile(path, "utf8");
-      } catch {
+      } catch (e) {
+        stats?.onError?.(path, e);
         continue;
       }
       const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
       if (EXCLUDE_TOOLING.test(rel)) continue; // skip claude-mem observer & other background tooling
+      const probe = isRateLimitProbe(text); // same policy, recognised by content
+      if (probe && stats) stats.probeFiles = (stats.probeFiles || 0) + 1;
+      if (probe) continue;
       for (const line of text.split("\n")) {
         const s = line.trim();
         if (!s) continue;
@@ -182,12 +189,14 @@ export const claudeAdapter = {
         if (!u || typeof u !== "object") continue;
         yield {
           id: m.id || null,
+          uuid: ev.uuid || null,
           sid: ev.sessionId || null,
           ts: ev.timestamp || ev.ts || null,
           input: Number(u.input_tokens) || 0,
           output: Number(u.output_tokens) || 0,
           cacheCreate: Number(u.cache_creation_input_tokens) || 0,
           cacheRead: Number(u.cache_read_input_tokens) || 0,
+          done: m.stop_reason != null,
           file: rel,
         };
       }
@@ -204,17 +213,19 @@ export const claudeAdapter = {
    */
   async *prompts(root, stats) {
     const seen = new Set();
-    for await (const path of _walkJsonl(root)) {
+    for await (const path of _walkJsonl(root, { n: 0, onError: stats?.onError })) {
       let text;
       try {
         text = await readFile(path, "utf8");
-      } catch {
+      } catch (e) {
+        stats?.onError?.(path, e);
         if (stats) stats.unreadable = (stats.unreadable || 0) + 1; // counted, surfaced by tokenpull()
         continue;
       }
       const rel = path.startsWith(root) ? path.slice(root.length + 1) : path;
       if (EXCLUDE_TOOLING.test(rel)) continue;
       if (/(^|[/\\])subagents[/\\]/.test(rel)) continue; // subagent transcripts are not prompts
+      if (isRateLimitProbe(text)) continue;
       for (const line of text.split("\n")) {
         const s = line.trim();
         if (!s || !s.includes('"user"')) continue;
@@ -239,43 +250,126 @@ export const claudeAdapter = {
   },
 };
 
-/**
- * Pull local usage and slice it into the four windows of raw pillars.
- * Deterministic given (adapter output, now). Inject `now`/`root`/`adapter` for tests.
- * Returns { platform, root, generatedAt, files, totalMessages, windows:[{window,pillars,messages}] }.
- */
-export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
-  const r = root || adapter.defaultRoot();
-  const nowMs =
-    now == null ? Date.now() : typeof now === "number" ? now : Date.parse(now);
+const tokensIn = (m) => m.input + m.output + m.cacheCreate + m.cacheRead;
 
-  // Dedup by message ID for adapters whose logs can copy one API message into
-  // forked sessions; otherwise use (session_id, message_id) to preserve the
-  // adapter's native session semantics. Keep the FINAL snapshot: Claude Code
-  // writes 2-3 partial→final lines per response with the same message.id, and
-  // only the final tally matches billing. No-id records each get a unique key.
+/** Which of two copies of one billed Claude message to keep. Real numbers beat an all-zero copy
+ *  and a finished reply beats a partial one. Then, within a file, the later record is the final
+ *  snapshot; across files (resumed, forked or copied transcripts, or the same session in two
+ *  accounts) order means nothing, so the numbers decide (output first), and between equal
+ *  copies the earlier timestamp. The total never depends on file or account order. */
+function betterCopy(a, b) {
+  if (!tokensIn(a) !== !tokensIn(b)) return tokensIn(a) ? a : b;
+  if (!!a.done !== !!b.done) return a.done ? a : b;
+  if (a.src === b.src) return b;
+  for (const k of ["output", "input", "cacheCreate", "cacheRead"])
+    if (a[k] !== b[k]) return a[k] > b[k] ? a : b;
+  return (Date.parse(b.ts) || Infinity) < (Date.parse(a.ts) || Infinity) ? b : a;
+}
+
+/** Identity of a Claude record that has no message id; null when nothing identifies it. */
+const copyKey = (m) =>
+  m.uuid ? `uuid|${m.uuid}` : m.sid && m.ts ? `rec|${m.sid}|${m.ts}|${m.input}|${m.output}|${m.cacheCreate}|${m.cacheRead}` : null;
+
+/**
+ * readMessages(adapter, roots) → { msgs, files, stats }. One record per billed message.
+ *
+ * Dedup by message ID for adapters whose logs can copy one API message into forked
+ * sessions; otherwise use (session_id, message_id) to preserve the adapter's native
+ * session semantics, keeping the final snapshot. A Claude record without a message id is
+ * recognised by its record uuid, else by session, time and numbers, so a copied transcript
+ * is still counted once; for other adapters no-id records each get a unique key.
+ * Each kept message carries `accounts`: the indexes of every root it was found in.
+ */
+export async function readMessages(adapter, roots, { onError } = {}) {
   const seen = new Map();
   const files = new Set();
+  const stats = { probeFiles: 0, onError };
   let noId = 0;
-  for await (const msg of adapter.messages(r)) {
-    const key =
-      msg.id && adapter.globalMessageIdDedup
-        ? msg.id
+  for (const [i, r] of roots.entries()) {
+    for await (const raw of adapter.messages(r, stats)) {
+      const msg = { ...raw, src: `${i}|${raw.file ?? ""}`, accounts: [i] };
+      if (msg.file) files.add(msg.src);
+      const global = adapter.globalMessageIdDedup;
+      const key = global
+        ? msg.id || copyKey(msg) || `__noid_${noId++}`
         : msg.sid && msg.id
           ? `${msg.sid}|${msg.id}`
           : msg.id || `__noid_${noId++}`;
-    seen.set(key, msg); // keep-last (final snapshot wins)
-    if (msg.file) files.add(msg.file);
+      const old = seen.get(key);
+      if (!old || !global) {
+        seen.set(key, msg);
+        continue;
+      }
+      const best = betterCopy(old, msg);
+      best.accounts = [...new Set([...old.accounts, i])];
+      seen.set(key, best);
+    }
   }
-  const msgs = [...seen.values()];
+  return { msgs: [...seen.values()], files, stats };
+}
+
+/** One record per real user prompt across every root (the same prompt copied into another account counts once). */
+export async function readPrompts(adapter, roots, stats) {
+  const byKey = new Map();
+  let n = 0;
+  for (const [i, r] of roots.entries())
+    for await (const p of adapter.prompts(r, stats)) {
+      const key = p.uuid || (p.sid && p.ts ? `${p.sid}|${p.ts}` : `__noid_${n++}`);
+      const old = byKey.get(key);
+      if (!old) byKey.set(key, { ...p, accounts: [i] });
+      else if (!old.accounts.includes(i)) old.accounts.push(i);
+    }
+  return [...byKey.values()];
+}
+
+const sumPillars = (list) =>
+  list.reduce(
+    (a, m) => ({
+      input: a.input + m.input,
+      output: a.output + m.output,
+      cacheCreate: a.cacheCreate + m.cacheCreate,
+      cacheRead: a.cacheRead + m.cacheRead,
+    }),
+    { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 },
+  );
+
+/** Split a window by account. A message found in more than one account is listed as "shared":
+ *  the logs do not say which account paid for it, so it is not assigned. Local display only. */
+function byAccount(labels, msgs, prompts) {
+  const pick = (list, i) => list.filter((x) => x.accounts.length === 1 && x.accounts[0] === i);
+  const row = (label, m, p) => ({ label, messages: m.length, turns: p.length, pillars: sumPillars(m) });
+  const rows = labels.map((label, i) => row(label, pick(msgs, i), pick(prompts, i)));
+  const sm = msgs.filter((x) => x.accounts.length > 1);
+  const sp = prompts.filter((x) => x.accounts.length > 1);
+  if (sm.length || sp.length) rows.push(row("shared", sm, sp));
+  return rows;
+}
+
+/**
+ * Pull local usage and slice it into the four windows of raw pillars.
+ * Deterministic given (adapter output, now). Inject `now`/`root`/`adapter` for tests.
+ * `root` may be a list of folders. Without one, Claude reads every configured account.
+ * Returns { platform, root, generatedAt, files, totalMessages, windows:[{window,pillars,messages}] };
+ * with two or more accounts also `accounts` (labels) and a per-window `accounts` split.
+ */
+export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
+  const sources = adapter.rootsFor
+    ? adapter.rootsFor(root)
+    : [{ label: "default", root: root || adapter.defaultRoot() }];
+  const roots = sources.map((s) => s.root);
+  const labels = sources.map((s) => s.label);
+  const several = roots.length > 1;
+  const nowMs =
+    now == null ? Date.now() : typeof now === "number" ? now : Date.parse(now);
+
+  const onError = sources.some((x) => x.strict) ? failUnreadable : undefined;
+  const { msgs, files, stats } = await readMessages(adapter, roots, { onError });
 
   // Real turns + sessions (owner 2026-12-01: turn = A+B = one user prompt + the reply).
   // Only adapters that expose prompts() carry them; others keep the message-count proxy.
-  const prompts = [];
   const hasPrompts = typeof adapter.prompts === "function";
-  const promptStats = { unreadable: 0 };
-  if (hasPrompts)
-    for await (const p of adapter.prompts(r, promptStats)) prompts.push(p);
+  const promptStats = { unreadable: 0, onError };
+  const prompts = hasPrompts ? await readPrompts(adapter, roots, promptStats) : [];
 
   const windows = WINDOWS.map((w) => {
     const cutoff = w.days === Infinity ? -Infinity : nowMs - w.days * DAY_MS;
@@ -292,18 +386,10 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
       const t = m.ts ? Date.parse(m.ts) : NaN;
       return Number.isFinite(t) && t >= cutoff && t <= nowMs;
     });
-    const pillars = inWin.reduce(
-      (a, m) => ({
-        input: a.input + m.input,
-        output: a.output + m.output,
-        cacheCreate: a.cacheCreate + m.cacheCreate,
-        cacheRead: a.cacheRead + m.cacheRead,
-      }),
-      { input: 0, output: 0, cacheCreate: 0, cacheRead: 0 },
-    );
-    const win = { window: w.key, pillars, messages: inWin.length };
+    const win = { window: w.key, pillars: sumPillars(inWin), messages: inWin.length };
+    let inP = [];
     if (hasPrompts) {
-      const inP = prompts.filter((p) => {
+      inP = prompts.filter((p) => {
         if (w.days === Infinity) return true;
         const t = p.ts ? Date.parse(p.ts) : NaN;
         return Number.isFinite(t) && t >= cutoff && t <= nowMs;
@@ -311,23 +397,34 @@ export async function tokenpull({ adapter = claudeAdapter, root, now } = {}) {
       win.turns = inP.length;
       win.sessions = new Set(inP.map((p) => p.sid).filter(Boolean)).size;
     }
+    if (several) win.accounts = byAccount(labels, inWin, inP);
+    // For the integrity population check. Not enumerable: ids are never printed, returned or sent.
+    if (adapter.globalMessageIdDedup)
+      Object.defineProperties(win, {
+        messageIds: { value: new Set(inWin.filter((m) => m.id && tokensIn(m)).map((m) => m.id)) },
+        readFrom: { value: roots },
+        // Folders with at least one message found nowhere else.
+        usedFrom: { value: roots.filter((_, i) => inWin.some((m) => m.id && tokensIn(m) && m.accounts.length === 1 && m.accounts[0] === i)) },
+      });
     return win;
   });
 
   // Auto-detect background tooling we excluded → report it (the MCP "asks" by telling).
-  let excludedTooling = [];
-  try {
-    const top = await readdir(r, { withFileTypes: true });
-    excludedTooling = top
-      .filter((d) => d.isDirectory() && EXCLUDE_TOOLING.test(d.name))
-      .map((d) => d.name);
-  } catch {
-    /* ignore */
+  const excludedTooling = [];
+  for (const r of roots) {
+    try {
+      for (const d of await readdir(r, { withFileTypes: true }))
+        if (d.isDirectory() && EXCLUDE_TOOLING.test(d.name)) excludedTooling.push(d.name);
+    } catch {
+      /* ignore */
+    }
   }
+  if (stats.probeFiles) excludedTooling.push(`rate-limit probes (${stats.probeFiles} sessions)`);
 
   return {
     platform: adapter.platform,
-    root: r,
+    root: roots[0],
+    ...(several ? { roots, accounts: labels } : {}),
     generatedAt: new Date(nowMs).toISOString(),
     files: files.size,
     totalMessages: msgs.length,
@@ -566,7 +663,9 @@ export async function tokenpullAny(platform, opts = {}) {
         const all = c.windows.find((w) => w.window === "all");
         if (all && all.pillars.output > 0)
           ioRatio = all.pillars.input / all.pillars.output;
-      } catch {
+      } catch (e) {
+        // A configured account that cannot be read must not quietly change the estimate.
+        if (e?.code === "SIGRANK_READ_FAILED") throw e;
         /* no Claude data → Alpha 2.0 */
       }
     }
@@ -610,6 +709,7 @@ async function _freshCcusage(platform = "claude") {
       "ccusage",
       [platform, "daily", "--json"],
       15000,
+      claudeVerifierEnv(platform),
     );
     const rows = JSON.parse(raw)?.daily ?? JSON.parse(raw);
     if (!Array.isArray(rows)) return null;
@@ -660,6 +760,7 @@ async function _freshCcusage(platform = "claude") {
 // loop for up to 90 seconds, freezing the TUI completely (no key handling, no frame repaint).
 // Now uses execFile (async) so the TUI stays responsive during the scan.
 async function _freshTokendash(platform = "claude") {
+  if (notDefaultClaudeAccount()) return null; // the database holds one account only
   if (platform !== "claude") return null;
   const dbPath = join(homedir(), ".claude", "token-dashboard.db");
   // Read the token-dashboard DB directly with sqlite3 (no external python scan
@@ -701,6 +802,7 @@ async function _freshTokendash(platform = "claude") {
 // ASYNC FIX (2026-06-27): was execSync with a 60s timeout — blocked the event loop entirely.
 // Now uses execFile (async) so the TUI stays responsive.
 async function _freshTokscale(platform = "claude") {
+  if (notDefaultClaudeAccount(platform)) return null; // reads one account only
   try {
     const raw = await execFileAsync(
       "tokscale",

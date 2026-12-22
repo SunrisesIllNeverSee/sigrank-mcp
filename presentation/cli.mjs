@@ -27,6 +27,7 @@
 import { callTool, DEFAULT_API_BASE, pullActivePlatforms } from "../tools.mjs";
 import { cascade, classify, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mjs";
 import { ALL_PLATFORMS } from "../adapters.mjs";
+import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { ensureIdentity, keystorePath } from "../keystore.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
@@ -60,7 +61,7 @@ const _envPath = `${_localBin}${process.env.PATH ? path.delimiter + process.env.
 // they'd be treated as literal arguments, not shell commands.
 // BIN FIX (2026-06-27): PATH includes local node_modules/.bin so bundled deps
 // are found even when sigrank isn't globally installed.
-function execFileAsync(cmd, args, timeoutMs) {
+function execFileAsync(cmd, args, timeoutMs, extraEnv) {
   return new Promise((resolve, reject) => {
     execFile(
       cmd,
@@ -69,7 +70,7 @@ function execFileAsync(cmd, args, timeoutMs) {
         timeout: timeoutMs,
         stdio: ["ignore", "pipe", "ignore"],
         maxBuffer: 10 * 1024 * 1024,
-        env: { ...process.env, PATH: _envPath },
+        env: { ...process.env, ...extraEnv, PATH: _envPath },
       },
       (err, stdout) => {
         if (err) reject(err);
@@ -388,6 +389,7 @@ async function ccusagePillars(platform = "claude") {
       "ccusage",
       [platform, "daily", "--json"],
       15000,
+      claudeVerifierEnv(platform),
     );
     const data = JSON.parse(raw);
     const rows = data.daily ?? data; // ccusage may return {daily:[...]} or [...]
@@ -433,6 +435,7 @@ async function ccusagePillars(platform = "claude") {
 }
 
 async function tokscalePillars(platform = "claude") {
+  if (notDefaultClaudeAccount(platform)) return null; // reads one account only
   // Try the bundled tokscale CLI first (fresh data), fall back to saved report file.
   try {
     const raw = await execFileAsync(
@@ -531,6 +534,7 @@ function appPillars() {
 }
 
 async function tokenDashPillars() {
+  if (notDefaultClaudeAccount()) return null; // the database holds one account only
   const dbPath = path.join(os.homedir(), ".claude", "token-dashboard.db");
   if (!existsSync(dbPath)) return null;
   // Read directly with sqlite3 — DB created by Nate's token-dashboard (github.com/nateherkai/token-dashboard).
@@ -1804,6 +1808,8 @@ async function runSubmit({ platform = "claude", window, source = "transcripts" }
       }`,
     );
   }
+  if (out.claude_accounts)
+    writeln(dim(`  Claude accounts combined: ${out.claude_accounts.join(" + ")} (each message counted once)`));
   if (out.source_note) writeln(dim(`  ${out.source_note}`));
   writeln();
   let anyRanked = false;

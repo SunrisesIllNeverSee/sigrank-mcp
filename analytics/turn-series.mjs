@@ -31,18 +31,20 @@ import { readFile, stat, mkdir, writeFile, rename } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { claudeAdapter, EXCLUDE_TOOLING, MAX_JSONL_FILES } from "../adapters/tokenpull.mjs";
+import { claudeAdapter, EXCLUDE_TOOLING, MAX_JSONL_FILES, readMessages, readPrompts } from "../adapters/tokenpull.mjs";
+import { failUnreadable } from "../adapters/claude-sources.mjs";
 import { geminiAdapter, walkFiles, roots as adapterRoots } from "../adapters/index.mjs";
 
-export const TURN_SERIES_CACHE_VERSION = 1;
+export const TURN_SERIES_CACHE_VERSION = 2;
 
 const SUPPORTED = {
   claude: {
     adapter: claudeAdapter,
     pred: (n) => n.endsWith(".jsonl"),
     max: MAX_JSONL_FILES,
-    // claudeAdapter reads exactly one root; EXCLUDE_TOOLING is applied to the relative path.
-    roots: (root) => [root],
+    // Every configured Claude account (or the caller's root); EXCLUDE_TOOLING is applied to the relative path.
+    roots: (root) => claudeAdapter.rootsFor(root).map((s) => s.root),
+    strict: (root) => claudeAdapter.rootsFor(root).some((s) => s.strict),
     skip: (rel) => EXCLUDE_TOOLING.test(rel),
   },
   gemini: {
@@ -50,7 +52,7 @@ const SUPPORTED = {
     pred: (n) => n.endsWith(".json") || n.endsWith(".jsonl"),
     max: 10_000, // walkFiles default, as used by geminiAdapter
     // geminiAdapter: GEMINI_DATA_DIR (comma list) overrides the root.
-    roots: (root) => adapterRoots("GEMINI_DATA_DIR", root),
+    roots: (root) => adapterRoots("GEMINI_DATA_DIR", root || geminiAdapter.defaultRoot()),
     skip: () => false,
   },
 };
@@ -100,22 +102,6 @@ async function sourceStamp(spec, rootList) {
   return { stamp: hash48(parts.join("\n")), files: parts.length };
 }
 
-// Same dedup rule as tokenpull(): final snapshot wins; no-id records stay distinct.
-async function dedupedMessages(adapter, root) {
-  const seen = new Map();
-  let noId = 0;
-  for await (const msg of adapter.messages(root)) {
-    const key =
-      msg.id && adapter.globalMessageIdDedup
-        ? msg.id
-        : msg.sid && msg.id
-          ? `${msg.sid}|${msg.id}`
-          : msg.id || `__noid_${noId++}`;
-    seen.set(key, msg);
-  }
-  return [...seen.values()];
-}
-
 const newTurn = (ts) => ({
   index: 0,
   ts,
@@ -135,9 +121,11 @@ function addMessage(turn, m) {
   if (!turn.ts) turn.ts = toMs(m.ts);
 }
 
-async function buildSessions(platform, root) {
-  const { adapter } = SUPPORTED[platform];
-  const msgs = await dedupedMessages(adapter, root);
+async function buildSessions(platform, root, rootList) {
+  const { adapter, strict } = SUPPORTED[platform];
+  const onError = strict?.(root) ? failUnreadable : undefined;
+  // Same reader and dedup rule as tokenpull(). geminiAdapter expands its own folder list.
+  const { msgs } = await readMessages(adapter, platform === "claude" ? rootList : [root || adapter.defaultRoot()], { onError });
   const bySession = new Map(); // key -> events
   const push = (key, ev) => {
     if (!bySession.has(key)) bySession.set(key, []);
@@ -156,7 +144,7 @@ async function buildSessions(platform, root) {
       push(sid, { kind: 1, ts, m });
     }
     const lastPrompt = new Map();
-    for await (const p of adapter.prompts(root)) {
+    for (const p of await readPrompts(adapter, rootList, { onError })) {
       const sid = p.sid || "";
       let ts = toMs(p.ts);
       if (!ts) ts = lastPrompt.get(sid) || 0;
@@ -243,9 +231,8 @@ async function writeCache(dir, file, data) {
 export async function turnSeries({ platform = "claude", root, cacheDir, cache = true } = {}) {
   const spec = SUPPORTED[platform];
   if (!spec) throw new Error(`turnSeries: unsupported platform "${platform}" (claude, gemini)`);
-  const r = root || spec.adapter.defaultRoot();
   const proxy = platform !== "claude";
-  const rootList = spec.roots(r);
+  const rootList = spec.roots(root);
   const { stamp, files } = await sourceStamp(spec, rootList);
 
   const dir = cacheDir || defaultCacheDir();
@@ -257,7 +244,7 @@ export async function turnSeries({ platform = "claude", root, cacheDir, cache = 
     }
   }
 
-  const sessions = await buildSessions(platform, r);
+  const sessions = await buildSessions(platform, root, rootList);
   if (cache) {
     await writeCache(dir, file, { v: TURN_SERIES_CACHE_VERSION, stamp, sessions });
   }
