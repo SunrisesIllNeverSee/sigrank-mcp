@@ -71,6 +71,9 @@ jobs:
       - name: Claude accounts and integrity population
         run: node --test __tests__/claude-accounts.test.mjs __tests__/integrity.test.mjs
 
+      - name: CLI argument safety (help, typos and --dry-run never submit)
+        run: node --test __tests__/cli-safety.test.mjs
+
       - name: Version format check (3-digit ruleset)
         run: node scripts/check-version.mjs
 

@@ -12,12 +12,13 @@ import path from "node:path";
 import { execFileAsync } from "./_helpers.mjs";
 import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { TOKSCALE_SCAN_TIMEOUT_MS } from "../lib/constants.mjs";
+import { ccusageArgs } from "../lib/send-guard.mjs";
 
 async function _ccusagePillars(platform = "claude") {
   try {
     const raw = await execFileAsync(
       "ccusage",
-      [platform, "daily", "--json"],
+      ccusageArgs([platform, "daily", "--json"]),
       15000,
       claudeVerifierEnv(platform),
     );

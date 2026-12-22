@@ -3,8 +3,11 @@
  */
 
 import { ensureIdentity, recordEnrollment } from "../identity/keystore.mjs";
+import { isConnectCode } from "../identity/connect.mjs";
 import { ENROLL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { TERMS_VERSION, PRIVACY_VERSION } from "../lib/constants.mjs";
+import { assertToolArgs } from "../lib/tool-args.mjs";
+import { dryRunRequested } from "../lib/send-guard.mjs";
 
 export const TOOL_DEF = {
   name: "enroll",
@@ -18,6 +21,7 @@ export const TOOL_DEF = {
   },
   inputSchema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       code: {
         type: "string",
@@ -38,10 +42,17 @@ export const TOOL_DEF = {
 export async function handleEnroll(args, ctx) {
   // Redeem a web connect code → bind this device. Generates/loads the local keypair;
   // sends ONLY the public key. operator binding happens server-side from the code row.
+  assertToolArgs(TOOL_DEF, args);
+  if (dryRunRequested()) return { status: "dry_run", detail: "Nothing sent: enrollment has no dry run." };
   const code = String(args?.code || "").trim();
   if (!code)
     throw new Error(
       "enroll requires a `code` — paste your connect code from signalaf.com → Settings → Connect a device.",
+    );
+  // Checked before an identity is created or anything is sent. The code is not echoed back.
+  if (!isConnectCode(code))
+    throw new Error(
+      "That is not a connect code (SIGR-XXXXX-XXXXX-XXXXX). Nothing was sent or changed; copy it from signalaf.com → Settings.",
     );
   const id = ctx.opts.identity || ensureIdentity();
   // Re-enroll guard: a model-invoked MCP call must never silently re-bind a device that

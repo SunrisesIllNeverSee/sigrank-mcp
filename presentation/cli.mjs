@@ -29,9 +29,12 @@ import { cascade, classify, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mj
 import { ALL_PLATFORMS } from "../adapters.mjs";
 import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { ensureIdentity, keystorePath } from "../keystore.mjs";
+import { loadIdentity, readEnrolledIdentity } from "../identity/keystore.mjs";
+import { isConnectCode } from "../identity/connect.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { submitSignedWindow } from "../submit.mjs";
+import { isHelpRequest, parseCli, reportUsageError, UsageError } from "../lib/cli-args.mjs";
 import {
   normalizeSource,
   otelBaseUrl,
@@ -49,6 +52,7 @@ import { existsSync, readFileSync } from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { ccusageArgs } from "../lib/send-guard.mjs";
 
 // Resolve local node_modules/.bin for bundled deps (ccusage, tokscale)
 const _pkgRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -387,7 +391,7 @@ async function ccusagePillars(platform = "claude") {
   try {
     const raw = await execFileAsync(
       "ccusage",
-      [platform, "daily", "--json"],
+      ccusageArgs([platform, "daily", "--json"]),
       15000,
       claudeVerifierEnv(platform),
     );
@@ -850,10 +854,11 @@ async function runWatch({
   refresh = 30,
   submit = false,
   source = "transcripts",
+  dryRun = false,
 } = {}) {
   if (submit && source !== "transcripts") throw new Error("OTEL is preview-only; use --source transcripts to publish.");
   let lines = 0;
-  const id = submit ? ensureIdentity() : null;
+  const id = submit ? (dryRun ? readEnrolledIdentity() : ensureIdentity()) : null;
   const enrolled = !!(
     id &&
     id.codename &&
@@ -957,7 +962,7 @@ async function runWatch({
               ww.pillars,
               ww.messages,
               id,
-              { platform: plat, turns: ww.turns, sessions: ww.sessions },
+              { platform: plat, turns: ww.turns, sessions: ww.sessions, dryRun },
             );
             // Pass 6: gate the ✓ on r.ranked (verified + persisted), NOT on
             // r.status === "received". An unenrolled/revoked device gets HTTP
@@ -966,7 +971,9 @@ async function runWatch({
             // Mirrors the isRankedAck() predicate used by every submit path.
             lastSubmitMsg.set(
               key,
-              r.ranked
+              r.status === "dry_run"
+                ? gold("◇ dry run · nothing sent")
+                : r.ranked
                 ? green(`✓ tier=${r.verification_tier || "—"} (ranked)`)
                 : red(
                     `✗ ${r.reason || r.status || "not ranked"}${r.verification_tier ? ` (tier=${r.verification_tier})` : ""}`,
@@ -1543,7 +1550,7 @@ async function runSigRank() {
 
 // ── HELP ─────────────────────────────────────────────────────────────────────
 
-async function showHelp() {
+export async function showHelp() {
   const { createRequire } = await import("module");
   const pkg = createRequire(import.meta.url)("../package.json");
   writeln();
@@ -1667,11 +1674,12 @@ async function runProxy({ port = 8787 } = {}) {
 
 // ── enroll: bind this device to your operator via a web connect code (D7 §4.5) ──
 async function runEnroll({ label } = {}) {
-  const id = ensureIdentity();
+  // Only read here: the identity is created once a well-formed code is redeemed.
+  const id = loadIdentity();
   writeln();
   writeln(`  ${gold("⊙ SigRank")} ${bold("Connect this device")}`);
-  writeln(`  ${dim(`device ${id.device_id}`)}`);
-  if (id.codename && id.operator_id) {
+  if (id?.device_id) writeln(`  ${dim(`device ${id.device_id}`)}`);
+  if (id?.codename && id.operator_id) {
     writeln(
       `  ${dim(`already enrolled as ${id.codename} — re-enrolling a bound device is rejected this slice.`)}`,
     );
@@ -1704,6 +1712,11 @@ async function runEnroll({ label } = {}) {
   }
   if (!code) {
     writeln(red("  ✗ No code entered."));
+    process.exitCode = 1;
+    return;
+  }
+  if (!isConnectCode(code)) {
+    writeln(red("  ✗ That is not a connect code (SIGR-XXXXX-XXXXX-XXXXX). Nothing was sent or changed."));
     process.exitCode = 1;
     return;
   }
@@ -1752,11 +1765,16 @@ async function runEnroll({ label } = {}) {
 }
 
 // ── submit: publish your verified (signed) runs to the board (D7 §5/§8) ─────────
-async function runSubmit({ platform = "claude", window, source = "transcripts" } = {}) {
-  const id = ensureIdentity();
-  if (!id.codename || !id.operator_id) {
+async function runSubmit({ platform = "claude", window, source = "transcripts", dryRun = false } = {}) {
+  // A dry run only reads the identity: it must not create or repair one.
+  const id = dryRun ? readEnrolledIdentity() : ensureIdentity();
+  if (!id?.codename || !id.operator_id) {
     writeln(
-      red("  ✗ This device is not enrolled. Run `npx sigrank enroll` first."),
+      red(
+        dryRun
+          ? "  ✗ This device is not enrolled (no complete local identity). Dry run: nothing sent or changed. Run `npx sigrank enroll` first."
+          : "  ✗ This device is not enrolled. Run `npx sigrank enroll` first.",
+      ),
     );
     process.exitCode = 1;
     return;
@@ -1772,7 +1790,7 @@ async function runSubmit({ platform = "claude", window, source = "transcripts" }
     out = await callTool("submit_verified", {
       platform,
       window: typeof window === "string" ? window : undefined,
-      dry_run: process.argv.includes("--dry-run"),
+      dry_run: dryRun,
       confirm: true, // explicit CLI invocation is the confirmation
       source,
     });
@@ -1850,6 +1868,7 @@ async function runSubmit({ platform = "claude", window, source = "transcripts" }
 
 /** True when the plain-CLI update notice applies: a short command, both streams a TTY. */
 export function shouldShowCliUpdateNotice(cmd, flags = {}, proc = process) {
+  if (flags["dry-run"]) return false; // no registry call or cache write in a dry run
   const short =
     cmd === "compare" ||
     cmd === "submit" ||
@@ -1861,6 +1880,18 @@ export function shouldShowCliUpdateNotice(cmd, flags = {}, proc = process) {
 export async function runCli(argv) {
   const args = argv.slice(2); // strip 'node' + script path
   const cmd = args[0];
+
+  // Help wins over everything, before anything is read, written or sent.
+  if (isHelpRequest(args)) return showHelp();
+
+  // Commands that can send or change something accept only what they document.
+  let strict;
+  try {
+    strict = parseCli(args);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    return reportUsageError(e);
+  }
 
   // parse --key value AND --key=value flags. E4: validate against the known set and warn
   // (don't crash) on anything unknown, so a typo'd flag is visible instead of silently ignored.
@@ -1879,8 +1910,8 @@ export async function runCli(argv) {
     "port",
     "source",
   ]);
-  const flags = {};
-  for (let i = 1; i < args.length; i++) {
+  const flags = { ...strict };
+  for (let i = 1; !strict && i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith("--")) continue;
     const body = a.slice(2);
@@ -1959,6 +1990,7 @@ export async function runCli(argv) {
         refresh: Number(flags.refresh) || 30,
         submit: flags.submit === true || flags.submit === "true",
         source: normalizeSource(flags.source),
+        dryRun: flags["dry-run"] === true,
       });
     } else if (cmd === "proxy") {
       await runProxy({ port: flags.port ?? 8787 });
@@ -1974,9 +2006,8 @@ export async function runCli(argv) {
         platform: flags.platform ?? "claude",
         window: flags.window,
         source: normalizeSource(flags.source),
+        dryRun: flags["dry-run"] === true,
       });
-    } else if (cmd === "--help" || cmd === "-h" || cmd === "help") {
-      await showHelp();
     } else if (cmd === "--version" || cmd === "-v") {
       const { createRequire } = await import("module");
       const req = createRequire(import.meta.url);
@@ -1986,11 +2017,15 @@ export async function runCli(argv) {
       // default: full unified view
       await runSigRank();
     } else {
-      // unknown command: show help + exit non-zero so typos fail loudly (index.mjs now
-      // routes ALL arg'd invocations here instead of falling through to the MCP server)
-      writeln(red(`\n  ✗ unknown command: ${cmd}`));
-      await showHelp();
-      process.exit(2);
+      // parseCli knows commands that only bin/sigrank.mjs handles; reaching here with
+      // one (`export` without --standard) must not look like success.
+      return reportUsageError(
+        new UsageError(
+          cmd === "export"
+            ? "export: only the standard record can be exported; run `sigrank export --standard`"
+            : `"${cmd}" is not available from this entry point; run it with the sigrank command`,
+        ),
+      );
     }
     await printUpdateNotice();
   } catch (e) {

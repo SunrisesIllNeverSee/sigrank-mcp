@@ -11,3 +11,15 @@ export function isSignedIn(id) {
 export function isCodeChar(s) {
   return typeof s === "string" && /^[A-Za-z0-9-]$/.test(s);
 }
+
+/**
+ * True iff `raw` is a connect code the server can accept: SIGR- and three groups of five
+ * Crockford base32 characters. Folds what the server's normalizeConnectCode folds (case,
+ * whitespace, and I/L→1, O→0 after the prefix), so nothing it accepts today is refused.
+ */
+export function isConnectCode(raw) {
+  const up = String(raw).trim().toUpperCase().replace(/\s+/g, "");
+  if (!up.startsWith("SIGR-")) return false;
+  const body = up.slice(5).replace(/[ILO]/g, (c) => (c === "O" ? "0" : "1"));
+  return /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/.test(body);
+}

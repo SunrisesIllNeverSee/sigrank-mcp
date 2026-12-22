@@ -140,6 +140,9 @@ jobs:
       - name: TUI startup input regression
         run: node --test __tests__/tui-input.test.mjs
 
+      - name: CLI argument safety
+        run: node --test __tests__/cli-safety.test.mjs
+
       - name: Version format + drift check
         run: node scripts/check-version.mjs
 
@@ -233,6 +236,10 @@ jobs:
         if: env.DRY_RUN == 'true'
         run: node --test __tests__/tui-input.test.mjs
 
+      - name: CLI argument safety
+        if: env.DRY_RUN == 'true'
+        run: node --test __tests__/cli-safety.test.mjs
+
       - name: Version format + drift check
         if: env.REGISTRY_ONLY != 'true'
         run: node scripts/check-version.mjs
@@ -325,6 +332,7 @@ jobs:
           node test.mjs
           node __tests__/sign.test.mjs
           node --test __tests__/tui-input.test.mjs
+          node --test __tests__/cli-safety.test.mjs
           node scripts/check-version.mjs
           npm run test:packaged
           echo "merge_sha=${MERGE_SHA}" >> "$GITHUB_ENV"

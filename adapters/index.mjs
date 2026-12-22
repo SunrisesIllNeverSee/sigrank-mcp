@@ -49,6 +49,7 @@ import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { cachedOmpScan, ompCacheEnabled } from "../omp-cache.mjs";
+import { ccusageArgs } from "../lib/send-guard.mjs";
 
 const execFileP = promisify(execFileCb);
 const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -1140,6 +1141,7 @@ async function execCcusage(args) {
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
   };
+  args = ccusageArgs(args);
   if (existsSync(localEntrypoint)) {
     return execFileP(process.execPath, [localEntrypoint, ...args], options);
   }

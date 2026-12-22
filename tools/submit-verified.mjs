@@ -3,8 +3,10 @@
  */
 
 import { ALL_PLATFORMS } from "../adapters/index.mjs";
-import { ensureIdentity } from "../identity/keystore.mjs";
+import { ensureIdentity, readEnrolledIdentity } from "../identity/keystore.mjs";
+import { asDryRun, inDryRun } from "../lib/send-guard.mjs";
 import { submitSignedWindow } from "../submit/index.mjs";
+import { assertToolArgs } from "../lib/tool-args.mjs";
 import { SUBMIT_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { accountsOf, collectMultiPlatforms, multiAbortResult } from "./_multi.mjs";
 import { pullByPlatform, WINDOW_TYPE } from "./_helpers.mjs";
@@ -31,6 +33,7 @@ export const TOOL_DEF = {
   },
   inputSchema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       window: {
         type: "string",
@@ -70,12 +73,22 @@ export const TOOL_DEF = {
 };
 
 export async function handleSubmitVerified(args, ctx) {
+  assertToolArgs(TOOL_DEF, args);
+  const run = () => submitVerified(args, ctx);
+  return args?.dry_run || inDryRun() ? asDryRun(run) : run();
+}
+
+async function submitVerified(args, ctx) {
   // The enrolled, signed publish path → /api/v1/snapshots (only verified rows rank).
-  const id = ctx.opts.identity || ensureIdentity();
+  // A dry run only reads the identity: it must not create or repair one.
+  const dry = inDryRun();
+  const id = ctx.opts.identity || (dry ? readEnrolledIdentity() : ensureIdentity()) || {};
   if (!id.codename || !id.operator_id) {
     return {
       status: "not_enrolled",
-      detail: "Run `npx sigrank enroll` to bind this device first.",
+      detail: dry
+        ? "This device is not enrolled (no complete local identity). Dry run: nothing was sent or changed. Run `npx sigrank enroll` first."
+        : "Run `npx sigrank enroll` to bind this device first.",
     };
   }
   if (!args?.dry_run && args?.confirm !== true) {

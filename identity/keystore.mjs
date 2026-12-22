@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { agentVersion } from "../lib/pkg-version.mjs";
+import { inDryRun } from "../lib/send-guard.mjs";
 
 const DIR = join(homedir(), ".sigrank-mcp");
 const PATH = join(DIR, "identity.json");
@@ -47,9 +48,18 @@ export function loadIdentity() {
   }
 }
 
+/** For dry runs: the complete, enrolled identity as stored, or null. Never creates,
+ * repairs or saves anything. */
+export function readEnrolledIdentity() {
+  const id = loadIdentity();
+  const complete = id?.device_id && id.public_key && id.private_key_pkcs8_b64 && id.codename && id.operator_id;
+  return complete ? id : null;
+}
+
 /** Write the identity with strict perms (dir 0700, file 0600). Backs up the existing
  * file before overwriting so a corrupt write or accidental reset can be recovered. */
 export function persistIdentity(identity) {
+  if (inDryRun()) return identity;
   mkdirSync(DIR, { recursive: true });
   try {
     chmodSync(DIR, 0o700);

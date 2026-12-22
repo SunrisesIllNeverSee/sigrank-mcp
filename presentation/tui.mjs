@@ -17,6 +17,7 @@ import { ALL_PLATFORMS } from "../adapters.mjs";
 import { cascade, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mjs";
 import { freshVerifierPillars, pullWithSource, OTEL_SOURCE_TAG, sourceMarker } from "../tokenpull.mjs";
 import { evaluatePublication } from "../submit/publication.mjs";
+import { isHelpRequest, parseCli, reportUsageError, UsageError } from "../lib/cli-args.mjs";
 import { isSignedIn, isCodeChar } from "../connect.mjs";
 import { loadIdentity, clearIdentity } from "../keystore.mjs";
 import { execFile } from "child_process";
@@ -3042,6 +3043,22 @@ function showSplash() {
   });
 }
 
+// Direct `node tui.mjs …` launches get the same argument checks as `sigrank tui`.
+export async function runTuiFromCommandLine(args = process.argv.slice(2)) {
+  if (isHelpRequest(args)) return (await import("./cli.mjs")).showHelp();
+  let flags;
+  try {
+    flags = parseCli(["tui", ...args]);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    return reportUsageError(e);
+  }
+  return runTui({ platform: flags.platform, window: flags.window }).catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
+
 // ── MAIN TUI LOOP ─────────────────────────────────────────────────────────────
 export async function runTui({
   platform: initPlatform = "claude",
@@ -4212,9 +4229,7 @@ export function _resetBuf() {
 // same absolute file:// URL that import.meta.url always carries — without it,
 // `node presentation/tui.mjs --audit` never matched the guard and runTui never
 // ran (silent no-op). This is the standard Node ESM main-module detection.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runTui().catch((e) => {
-    console.error(e);
-    process.exit(1);
-  });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // no top-level await: the --audit tools import this module back
+  runTuiFromCommandLine();
 }

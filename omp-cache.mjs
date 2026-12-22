@@ -26,6 +26,7 @@
 import { execFile as execFileCb, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, stat, unlink } from "node:fs/promises";
+import { inDryRun } from "./lib/send-guard.mjs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
@@ -466,7 +467,7 @@ export async function* cachedOmpScan({
 /** Check if the omp cache is enabled via environment variable. */
 export function ompCacheEnabled() {
   const v = process.env.SIGRANK_OMP_CACHE;
-  return v === "1" || v === "parity";
+  return !inDryRun() && (v === "1" || v === "parity");
 }
 
 /** Rebuild the omp cache from scratch (deletes existing cache, forces full scan). */
