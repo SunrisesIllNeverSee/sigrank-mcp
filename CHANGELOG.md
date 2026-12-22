@@ -6,7 +6,8 @@
 
 * `--help`, `-h` and `help` now print help anywhere on a command line. `sigrank submit --help` used to publish.
 * `submit`, `watch`, `enroll`, `proxy`, `tui`, `start`/`run` and `hook` check every argument first. A misspelled or invalid one (for example `--dry-rnu`) exits 2 and nothing is sent or changed, where it used to be ignored.
-* `--dry-run` blocks every send, including `watch --submit --dry-run`, which used to publish.
+* `--dry-run` blocks every send, including `watch --submit --dry-run`, which used to publish. A dry run (CLI or `submit_verified`) also creates and changes nothing on disk: no identity, no cache, no update check.
+* Repeated options, `tui` developer options without their mode, an `interval_s` below 10 and anything that is not a `SIGR-XXXXX-XXXXX-XXXXX` connect code are refused.
 * The `submit_verified`, `watch_tokenpull` and `enroll` MCP tools refuse unknown or mistyped properties such as `dryRun`.
 
 ## 2.0.2

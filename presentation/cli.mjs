@@ -29,6 +29,8 @@ import { cascade, classify, CLASS_TIERS, UNCLASSED, tierOf } from "../cascade.mj
 import { ALL_PLATFORMS } from "../adapters.mjs";
 import { claudeVerifierEnv, notDefaultClaudeAccount } from "../adapters/claude-sources.mjs";
 import { ensureIdentity, keystorePath } from "../keystore.mjs";
+import { loadIdentity, readEnrolledIdentity } from "../identity/keystore.mjs";
+import { isConnectCode } from "../identity/connect.mjs";
 import { pkgVersion } from "../lib/pkg-version.mjs";
 import { cachedUpdateNotice, checkForUpdate } from "../lib/update-check.mjs";
 import { submitSignedWindow } from "../submit.mjs";
@@ -855,7 +857,7 @@ async function runWatch({
 } = {}) {
   if (submit && source !== "transcripts") throw new Error("OTEL is preview-only; use --source transcripts to publish.");
   let lines = 0;
-  const id = submit ? ensureIdentity() : null;
+  const id = submit ? (dryRun ? readEnrolledIdentity() : ensureIdentity()) : null;
   const enrolled = !!(
     id &&
     id.codename &&
@@ -1671,11 +1673,12 @@ async function runProxy({ port = 8787 } = {}) {
 
 // ── enroll: bind this device to your operator via a web connect code (D7 §4.5) ──
 async function runEnroll({ label } = {}) {
-  const id = ensureIdentity();
+  // Only read here: the identity is created once a well-formed code is redeemed.
+  const id = loadIdentity();
   writeln();
   writeln(`  ${gold("⊙ SigRank")} ${bold("Connect this device")}`);
-  writeln(`  ${dim(`device ${id.device_id}`)}`);
-  if (id.codename && id.operator_id) {
+  if (id?.device_id) writeln(`  ${dim(`device ${id.device_id}`)}`);
+  if (id?.codename && id.operator_id) {
     writeln(
       `  ${dim(`already enrolled as ${id.codename} — re-enrolling a bound device is rejected this slice.`)}`,
     );
@@ -1708,6 +1711,11 @@ async function runEnroll({ label } = {}) {
   }
   if (!code) {
     writeln(red("  ✗ No code entered."));
+    process.exitCode = 1;
+    return;
+  }
+  if (!isConnectCode(code)) {
+    writeln(red("  ✗ That is not a connect code (SIGR-XXXXX-XXXXX-XXXXX). Nothing was sent or changed."));
     process.exitCode = 1;
     return;
   }
@@ -1757,10 +1765,15 @@ async function runEnroll({ label } = {}) {
 
 // ── submit: publish your verified (signed) runs to the board (D7 §5/§8) ─────────
 async function runSubmit({ platform = "claude", window, source = "transcripts", dryRun = false } = {}) {
-  const id = ensureIdentity();
-  if (!id.codename || !id.operator_id) {
+  // A dry run only reads the identity: it must not create or repair one.
+  const id = dryRun ? readEnrolledIdentity() : ensureIdentity();
+  if (!id?.codename || !id.operator_id) {
     writeln(
-      red("  ✗ This device is not enrolled. Run `npx sigrank enroll` first."),
+      red(
+        dryRun
+          ? "  ✗ This device is not enrolled (no complete local identity). Dry run: nothing sent or changed. Run `npx sigrank enroll` first."
+          : "  ✗ This device is not enrolled. Run `npx sigrank enroll` first.",
+      ),
     );
     process.exitCode = 1;
     return;
@@ -1854,6 +1867,7 @@ async function runSubmit({ platform = "claude", window, source = "transcripts", 
 
 /** True when the plain-CLI update notice applies: a short command, both streams a TTY. */
 export function shouldShowCliUpdateNotice(cmd, flags = {}, proc = process) {
+  if (flags["dry-run"]) return false; // no registry call or cache write in a dry run
   const short =
     cmd === "compare" ||
     cmd === "submit" ||

@@ -1747,7 +1747,7 @@ const badFetch = async () => ({
 });
 const bad = await callTool(
   "enroll",
-  { code: "SIGR-NOPE" },
+  { code: "SIGR-DEADC-DEADC-DEADC" },
   { apiBase: "http://test.local", fetchImpl: badFetch, identity: testIdentity },
 );
 assert.strictEqual(
@@ -2094,7 +2094,7 @@ const alreadyEnrolledFetch = async () => ({
 });
 const recovered = await callTool(
   "enroll",
-  { code: "SIGR-RECOVER-TEST" },
+  { code: "SIGR-REC0V-ERTES-T0000" },
   {
     apiBase: "http://test.local",
     fetchImpl: alreadyEnrolledFetch,
@@ -2127,7 +2127,7 @@ const alreadyEnrolledNoBindingFetch = async () => ({
 });
 const notRecovered = await callTool(
   "enroll",
-  { code: "SIGR-NO-BINDING" },
+  { code: "SIGR-N0B1N-D1NG0-00000" },
   {
     apiBase: "http://test.local",
     fetchImpl: alreadyEnrolledNoBindingFetch,

@@ -3,6 +3,7 @@
  */
 
 import { ensureIdentity, recordEnrollment } from "../identity/keystore.mjs";
+import { isConnectCode } from "../identity/connect.mjs";
 import { ENROLL_OUTPUT, ANNOTATIONS } from "./_schemas.mjs";
 import { TERMS_VERSION, PRIVACY_VERSION } from "../lib/constants.mjs";
 import { assertToolArgs } from "../lib/tool-args.mjs";
@@ -47,6 +48,11 @@ export async function handleEnroll(args, ctx) {
   if (!code)
     throw new Error(
       "enroll requires a `code` — paste your connect code from signalaf.com → Settings → Connect a device.",
+    );
+  // Checked before an identity is created or anything is sent. The code is not echoed back.
+  if (!isConnectCode(code))
+    throw new Error(
+      "That is not a connect code (SIGR-XXXXX-XXXXX-XXXXX). Nothing was sent or changed; copy it from signalaf.com → Settings.",
     );
   const id = ctx.opts.identity || ensureIdentity();
   // Re-enroll guard: a model-invoked MCP call must never silently re-bind a device that

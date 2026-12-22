@@ -9,11 +9,14 @@ import { tmpdir } from "node:os";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { generateIdentity } from "../identity/keystore.mjs";
+import { parseCli } from "../lib/cli-args.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BIN = join(ROOT, "bin", "sigrank.mjs");
 const CAPTURE = pathToFileURL(join(ROOT, "__tests__", "fixtures", "capture-fetch.mjs")).href;
 
+// enrolled: true | false (no keystore) | "incomplete" (binding only in a backup, so a
+// repairing read would rewrite identity.json).
 function world({ enrolled = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "sig-cli-"));
   const home = join(dir, "home");
@@ -24,7 +27,11 @@ function world({ enrolled = true } = {}) {
   if (enrolled) {
     mkdirSync(join(home, ".sigrank-mcp"));
     const id = { ...generateIdentity(), codename: "TEST-OP", operator_id: "op-test" };
-    writeFileSync(join(home, ".sigrank-mcp", "identity.json"), JSON.stringify(id));
+    const file = join(home, ".sigrank-mcp", "identity.json");
+    if (enrolled === "incomplete") {
+      writeFileSync(`${file}.bak-1`, JSON.stringify(id));
+      writeFileSync(file, JSON.stringify({ ...id, codename: null, operator_id: null }));
+    } else writeFileSync(file, JSON.stringify(id));
   }
   const ts = (s) => new Date(Date.now() - 3600_000 + s * 1000).toISOString();
   const base = { sessionId: "s1", entrypoint: "cli" };
@@ -48,6 +55,7 @@ function world({ enrolled = true } = {}) {
     dir, home, repo, capture,
     env: {
       PATH: process.env.PATH, HOME: home, USERPROFILE: home, NO_COLOR: "1",
+      CCUSAGE_TELEMETRY_DISABLED: "1", // the dry-run tests remove this to prove the guard sets it
       SIGRANK_TEST_CAPTURE: capture, SIGRANK_NO_UPDATE_CHECK: "1",
     },
     requests: () => readFileSync(capture, "utf8").split("\n").filter(Boolean),
@@ -103,17 +111,23 @@ const BAD = {
     "--window", "--window=", "--window 14d", "--window 7D", "--window 7d --window 30d",
     "--platform", "--platform bogus", "--platform Claude", "--source nope", "--source OTEL",
     "--force", "--output x", "--submit", "now", "dry-run", "--", "--window --dry-run",
+    "--dry-run --dry-run", "--window 7d --window 7d", "--platform claude --platform=claude",
+    "--source transcripts --source transcripts",
   ],
   watch: [
     "--submit --dry-rnu", "--submit --dryrun", "--submit --dry-run=true", "--submit=true", "--submit true",
     "--submit -dry-run", "--submit --window 1d", "--submit --refresh abc", "--submit --refresh 0",
     "--submit --platform bogus", "--submit --source otel", "--submit --once", "--submit extra", "--sumbit",
+    "--submit --submit", "--submit --dry-run --dry-run", "--submit --window 7d --window 7d",
   ],
-  enroll: ["--dry-run", "--dry-rnu", "--label", "--lable x", "SIGR-AAAAA-BBBBB-CCCCC", "-l x", "--code x"],
+  enroll: ["--dry-run", "--dry-rnu", "--label", "--lable x", "SIGR-AAAAA-BBBBB-CCCCC", "-l x", "--code x", "--label a --label a"],
   start: ["--dry-run", "--nope", "extra"],
   run: ["--dry-run", "--platform claude"],
-  tui: ["--dry-run", "--nope", "--platform bogus", "--theme", "--theme=dark", "extra"],
-  proxy: ["--dry-run", "--port", "--port abc", "--port 70000", "--prot 9000", "9000"],
+  tui: ["--dry-run", "--nope", "--platform bogus", "--theme", "--theme=dark", "extra",
+    "--no-splash --no-splash", "--golden-save", "--golden-check", "--ci", "--svg", "--png",
+    "--record-speed 5", "--record-size 80", "--render 1 --audit", "--render 1 --record x.gif",
+    "--audit --record x.gif", "--audit --golden-save --golden-check", "--record x.gif --record-speed 0.5"],
+  proxy: ["--dry-run", "--port", "--port abc", "--port 70000", "--prot 9000", "9000", "--port 9000 --port 9000"],
   hook: ["uninstall-git --dry-run", "uninstall-git --help-me", "install-git extra", "install-git --dry-run", "Install-Git", ""],
 };
 const UNKNOWN = ["submt", "Submit", "SUBMIT", "publish", "--dry-run submit", "--submit", "-submit"];
@@ -166,6 +180,7 @@ describe("invalid arguments are refused before anything happens", { concurrency:
     await refused(["submit", "--help"], { script: join(ROOT, "index.mjs"), expect: 0 });
     for (const script of [join(ROOT, "tui.mjs"), join(ROOT, "presentation", "tui.mjs")]) {
       await refused(["--dry-run"], { script });
+      await refused(["--golden-save"], { script });
       await refused(["--help"], { script, expect: 0 });
     }
   });
@@ -204,7 +219,7 @@ describe("valid invocations still work", { concurrency: 4 }, () => {
   ]) {
     test(c, () => valid(words(c), null, (w, r) => assert.equal(posted(w), 1, r.stdout + r.stderr)));
   }
-  for (const c of ["submit --dry-run", "submit --dry-run --window 7d", "submit --window 7d --dry-run --dry-run"]) {
+  for (const c of ["submit --dry-run", "submit --dry-run --window 7d"]) {
     test(c, () =>
       valid(words(c), null, (w, r) => {
         assert.equal(r.code, 0, r.stdout + r.stderr);
@@ -229,14 +244,23 @@ describe("valid invocations still work", { concurrency: 4 }, () => {
       assert.equal(r.code, 0, r.stdout + r.stderr);
       assert.deepEqual(w.writes(), []);
     }));
+  test("documented tui developer combinations are still accepted", () => {
+    for (const c of [
+      "", "--platform codex --window 7d --theme light --no-splash", "--render 1", "--audit", "--audit --ci",
+      "--audit --golden-check", "--audit --golden-save", "--audit --svg", "--audit --png", "--audit --ci --svg --png",
+      "--record demo.gif", "--record demo.gif --record-speed 5", "--record demo.gif --record-size 80",
+    ]) assert.doesNotThrow(() => parseCli(["tui", ...words(c)]), c);
+  });
   test("read-only commands keep tolerating unknown flags", () =>
     valid(["board", "--once", "--whatever"], null, (w, r) => assert.equal(r.code, 0, r.stdout + r.stderr)));
 });
 
 // Runs inside a child with the throwaway HOME, so tools can never read the real logs.
-async function inChild(argv, body) {
-  const w = world();
+async function inChild(argv, body, opts) {
+  const w = world(opts);
   try {
+    if (opts?.telemetry) delete w.env.CCUSAGE_TELEMETRY_DISABLED;
+    const before = snapshot(w.home);
     const script = join(w.dir, "probe.mjs");
     const imp = (p) => JSON.stringify(pathToFileURL(join(ROOT, p)).href);
     writeFileSync(script, `
@@ -247,7 +271,9 @@ async function inChild(argv, body) {
     `);
     const r = await run(w, argv, { script });
     assert.equal(r.code, 0, r.stderr);
-    return { out: JSON.parse(r.stdout), writes: w.writes(), requests: w.requests() };
+    const after = snapshot(w.home);
+    const changed = [...after.filter((l) => !before.includes(l)), ...before.filter((l) => !after.includes(l))];
+    return { out: JSON.parse(r.stdout), writes: w.writes(), requests: w.requests(), changed };
   } finally {
     w.done();
   }
@@ -292,4 +318,124 @@ test("--dry-run on the command line stops every send at the point of sending", a
   `);
   assert.deepEqual(out, ["dry_run", "dry_run", "dry_run"]);
   assert.deepEqual(writes, []);
+});
+
+// ── dry runs change nothing on disk ──────────────────────────────────────────
+describe("a dry run writes nothing", { concurrency: 4 }, () => {
+  for (const enrolled of [true, false, "incomplete"]) {
+    for (const c of ["submit --dry-run", "submit --dry-run --platform multi", "watch --submit --dry-run --platform claude --window 7d"]) {
+      test(`${c} (enrolled: ${enrolled})`, async () => {
+        const w = world({ enrolled });
+        try {
+          delete w.env.CCUSAGE_TELEMETRY_DISABLED;
+          const before = snapshot(w.home);
+          const watch = c.startsWith("watch");
+          const r = await run(w, words(c), watch ? { killAfter: 8000 } : {});
+          assert.deepEqual(w.writes(), []);
+          assert.deepEqual(snapshot(w.home), before, r.stdout + r.stderr);
+          if (enrolled !== true) assert.match(r.stdout, /not enrolled/i, r.stdout + r.stderr);
+        } finally {
+          w.done();
+        }
+      });
+    }
+    test(`MCP submit_verified dry_run (enrolled: ${enrolled})`, async () => {
+      const { out, writes, changed } = await inChild([], `
+        const a = await callTool("submit_verified", { dry_run: true });
+        const b = await callTool("submit_verified", { dry_run: true, confirm: true, platform: "multi" });
+        await callTool("submit_verified", { dry_run: true, integrity: true });
+        process.stdout.write(JSON.stringify([a.status ?? a.windows[0].status, b.status]));
+      `, { enrolled, telemetry: true });
+      assert.equal(out[0], enrolled === true ? "dry_run" : "not_enrolled");
+      assert.deepEqual(writes, []);
+      assert.deepEqual(changed, []);
+    });
+  }
+  test("the update check and the omp cache do not write during a dry run", async () => {
+    const { out, changed } = await inChild(["--dry-run"], `
+      const { checkForUpdate } = await import(${JSON.stringify(pathToFileURL(join(ROOT, "lib/update-check.mjs")).href)});
+      const { ompCacheEnabled } = await import(${JSON.stringify(pathToFileURL(join(ROOT, "omp-cache.mjs")).href)});
+      process.env.SIGRANK_OMP_CACHE = "1";
+      await checkForUpdate({ current: "0.0.1", env: {}, fetchImpl: async () => Response.json({ version: "9.9.9" }) });
+      process.stdout.write(JSON.stringify(ompCacheEnabled()));
+    `);
+    assert.equal(out, false);
+    assert.deepEqual(changed, []);
+  });
+  test("after a live submit, the same dry run returns a dry run, not the cached result", async () => {
+    const { out, writes } = await inChild([], `
+      const args = ["7d", { input: 10, output: 20, cacheCreate: 30, cacheRead: 40 }, 1, loadIdentity()];
+      const live = await submitSignedWindow(...args, { now: 1e12 });
+      const dry = await submitSignedWindow(...args, { now: 1e12, dryRun: true });
+      process.stdout.write(JSON.stringify([live.status, dry.status]));
+    `);
+    assert.deepEqual(out, ["received", "dry_run"]);
+    assert.equal(writes.length, 1);
+  });
+});
+
+// ── numeric limits ───────────────────────────────────────────────────────────
+test("watch_tokenpull refuses an out-of-range interval_s instead of clamping it", async () => {
+  const { out, writes } = await inChild([], `
+    const out = [];
+    for (const interval_s of [-1, 0, 9.9]) {
+      try { await callTool("watch_tokenpull", { submit: true, confirm: true, interval_s }); out.push("accepted " + interval_s); }
+      catch (e) { out.push(/interval_s/.test(e.message) ? "refused" : e.message); }
+    }
+    const { TOOLS } = await import(${JSON.stringify(pathToFileURL(join(ROOT, "tools.mjs")).href)});
+    out.push(TOOLS.find((t) => t.name === "watch_tokenpull").inputSchema.properties.interval_s.minimum);
+    process.stdout.write(JSON.stringify(out));
+  `);
+  assert.deepEqual(out, ["refused", "refused", "refused", 10]);
+  assert.deepEqual(writes, []);
+});
+
+// ── connect codes ────────────────────────────────────────────────────────────
+const BAD_CODES = [
+  "--help", "-h", "x", "SIGR-NOPE", "SIGR-AAAAA-BBBBB", "SIGR-AAAAA-BBBBB-CCCC", "SIGR-AAAAA-BBBBB-CCCCCC",
+  "AAAAA-BBBBB-CCCCC", "SIGRAAAAABBBBBCCCCC", "SIGR-AAAAABBBBBCCCCC", "SIGR-AAAAU-BBBBB-CCCCC",
+  "SIGR-AAAA!-BBBBB-CCCCC", "S1GR-AAAAA-BBBBB-CCCCC",
+];
+const GOOD_CODES = [
+  "SIGR-7F3KQ-9QXM2-4HJ8R", "sigr-7f3kq-9qxm2-4hj8r", "  SIGR-7F3KQ-9QXM2-4HJ8R\n",
+  "sigr - 7f3kq - 9qxm2 - 4hj8r", "SIGR-7F3 KQ-9QX M2-4HJ 8R", "SIGR-ILOil-oAAAA-BBBBB",
+];
+
+test("a malformed connect code is refused before an identity exists or anything is sent", async () => {
+  const { out, requests, changed } = await inChild([], `
+    const out = [];
+    for (const code of ${JSON.stringify(BAD_CODES)}) {
+      try { const r = await callTool("enroll", { code }); out.push(code + " => " + r.status); }
+      catch (e) { if (!/connect code/.test(e.message)) out.push(code + " => " + e.message); }
+    }
+    process.stdout.write(JSON.stringify(out));
+  `, { enrolled: false });
+  assert.deepEqual(out, []);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(changed, []);
+});
+
+test("every accepted form of a valid connect code still reaches the server", async () => {
+  const { out, writes } = await inChild([], `
+    const out = [];
+    for (const code of ${JSON.stringify(GOOD_CODES)})
+      out.push((await callTool("enroll", { code }, { allowReenroll: true })).status);
+    process.stdout.write(JSON.stringify(out));
+  `, { enrolled: false });
+  assert.deepEqual(out, GOOD_CODES.map(() => "enrolled"));
+  assert.equal(writes.length, GOOD_CODES.length);
+});
+
+test("enroll: a malformed code typed at the prompt creates nothing and sends nothing", async () => {
+  const w = world({ enrolled: false });
+  try {
+    const before = snapshot(w.home);
+    const r = await run(w, ["enroll"], { stdin: ["y\n", "--help\n"] });
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /connect code/);
+    assert.deepEqual(w.requests(), []);
+    assert.deepEqual(snapshot(w.home), before);
+  } finally {
+    w.done();
+  }
 });
