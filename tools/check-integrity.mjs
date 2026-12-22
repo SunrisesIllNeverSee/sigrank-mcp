@@ -49,6 +49,6 @@ export async function handleCheckIntegrity(args, ctx) {
       reps.length === 1
         ? overallLine(reps[0])
         : `${total} flag${total === 1 ? "" : "s"} across ${reps.length} windows · ${res.tool} v${res.version} (${res.hash}) · a flag means worth a look, not cheating · local only, nothing sent`,
-    windows: reps.map(windowView),
+    windows: reps.map((r) => windowView(r, res.coverage[r.window])),
   };
 }

@@ -2748,7 +2748,7 @@ function renderWatchData(data) {
       d.source === OTEL_SOURCE_TAG
         ? "  " + (evaluatePublication(d).eligible ? green : gold)(sourceMarker(d))
         : d.platform === "claude"
-          ? "  " + dim(d.otelFallback ? "source: transcripts (collector fallback)" : "source: transcripts")
+          ? "  " + dim((d.otelFallback ? "source: transcripts (collector fallback)" : "source: transcripts") + (d.accounts ? ` · ${d.accounts.length} accounts` : ""))
           : "";
     emit(`  ${cyan(d.platform)}${d.estimated ? dim(" (est)") : ""}${srcNote}`);
     for (const wk of WINS) {

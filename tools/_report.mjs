@@ -8,6 +8,7 @@
 import { cascade, detectMode, qualityScore, MODE_EXPECTED_YIELD } from "../analytics/cascade.mjs";
 import { computeBadges } from "../badges.mjs";
 import { execFileAsync } from "./_helpers.mjs";
+import { claudeVerifierEnv } from "../adapters/claude-sources.mjs";
 
 /**
  * Compute the cascade report block for a submission payload.
@@ -46,6 +47,7 @@ export async function _pullDailyRows(opts = {}) {
       "ccusage",
       ["claude", "daily", "--json"],
       15000,
+      claudeVerifierEnv(),
     );
     const rows = JSON.parse(raw)?.daily ?? JSON.parse(raw);
     if (!Array.isArray(rows)) return [];

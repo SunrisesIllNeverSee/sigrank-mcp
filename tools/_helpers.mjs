@@ -79,7 +79,7 @@ export const _lastWatchSubmitAt = new Map();
 // interpolation attacks by passing args as an array (no shell parsing).
 // BIN FIX (2026-06-27): PATH includes local node_modules/.bin so bundled deps
 // are found even when sigrank isn't globally installed.
-export function execFileAsync(cmd, args, timeoutMs) {
+export function execFileAsync(cmd, args, timeoutMs, extraEnv) {
   return new Promise((resolve, reject) => {
     // NOTE: execFile does not accept a `stdio` option (it always pipes + buffers
     // stdout/stderr against maxBuffer) — a previous `stdio` key here was silently ignored.
@@ -89,7 +89,7 @@ export function execFileAsync(cmd, args, timeoutMs) {
       {
         timeout: timeoutMs,
         maxBuffer: 10 * 1024 * 1024,
-        env: { ...process.env, PATH: _envPath },
+        env: { ...process.env, ...extraEnv, PATH: _envPath },
       },
       (err, stdout) => {
         if (err) reject(err);

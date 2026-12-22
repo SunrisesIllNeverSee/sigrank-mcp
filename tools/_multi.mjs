@@ -49,6 +49,12 @@ export async function collectMultiPlatforms(opts = {}, platforms = ALL_PLATFORMS
   return { detected, failed };
 }
 
+/** Labels of the Claude accounts a pull combined, for local output. {} for a single account. */
+export function accountsOf(results) {
+  const claude = results.find((r) => r?.platform === "claude");
+  return claude?.accounts ? { claude_accounts: claude.accounts } : {};
+}
+
 /** The result handlers return (and submit nothing) when a platform read failed. */
 export function multiAbortResult(failed, extra = {}) {
   const names = failed.map((f) => f.platform).join(", ");

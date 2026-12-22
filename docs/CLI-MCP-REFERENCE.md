@@ -193,7 +193,7 @@ All adapters are token-only (no message content, no cost fields, no credentials)
 
 | Platform           | Path                                           | Pillar shape & notes                                                                                              |
 | ------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Claude Code        | ✅ `~/.claude/projects` (recursive, incl. `subagents/`) | Native 4-pillar; dedup by `(session_id, message_id)` — final snapshot wins                                  |
+| Claude Code        | ✅ `~/.claude/projects` (recursive, incl. `subagents/`) | Native 4-pillar; each message id counted once across all files and accounts (see [several accounts](#several-claude-accounts)) |
 | Codex              | ✅ `~/.codex/sessions` (+ `archived_sessions`) | `input_tokens` incl. cached → `input` + `cacheCreate` split window-level via `io_ratio`; `cacheRead` native (`cached_input_tokens`); `reasoning_output`→output; verified vs ccusage (~1%) |
 | Devin CLI          | ✅ `~/.local/share/devin/cli/sessions.db`      | SQLite; native 4-pillar from `metadata.metrics` (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`); `input_tokens` is fresh (excludes cache)                                   |
 | Amp                | ✅ `~/.local/share/amp/threads`                | Native 4-pillar; per-message                                                                                      |
@@ -219,6 +219,24 @@ All adapters are token-only (no message content, no cost fields, no credentials)
 
 ---
 
+## Several Claude accounts
+
+SigRank measures the operator, not the login. If you run Claude Code under more than one account, each with its own config folder, list the folders and they are read as one:
+
+```json
+{ "claude_dirs": [{ "label": "personal", "path": "~/.claude" }, { "label": "work", "path": "~/.claude-work" }] }
+```
+
+Save it as `~/.sigrank-mcp/claude-sources.json`, or set `SIGRANK_CLAUDE_DIRS="personal=~/.claude,work=~/.claude-work"` (the variable wins). List every account, including the default one. With neither, only `~/.claude/projects` is read, as before. `CLAUDE_CONFIG_DIR` is ignored on purpose, so your numbers don't depend on which account started SigRank.
+
+- **Counted once.** A message is counted once even if its session was resumed, forked or copied into the other account. An all-zero or unfinished copy never replaces the real numbers.
+- **No partial totals.** If a listed folder can't be read, the pull fails and nothing is submitted.
+- **Split stays local.** `tokenpull` and `submit_verified` return a per-account breakdown. A message found in more than one account is listed as `shared`, not assigned. Labels and the breakdown are never in the submitted payload.
+- **Integrity covers the same logs.** `check_integrity` reads the same folders and exclusions, and `live_coverage` shows, per account, how many requests the local collector also saw. Older sessions show as incomplete history: counted, but not independently confirmed. `submit_verified` with `integrity: true` refuses to send a block that covers different usage than the snapshot.
+- **Comparison tools.** ccusage reads the same accounts. tokscale and token-dashboard can read only one, so they are left out of Claude comparisons while accounts are combined.
+
+---
+
 ## Local collector source (Claude only)
 
 `watch --source otel` and `watch_tokenpull` with `source: "otel"` require the local collector. `auto` probes it, but falls back to transcripts for the entire pull if any window fails. Explicit `otel` uses a bounded 20-second first-window and 30-second subsequent-window timeout; `auto` retains the short probe. `transcripts` is the default for CLI/MCP; the TUI Watch tab uses automatic collector detection for inspection. `SIGRANK_OTEL_URL` accepts a loopback HTTP(S) origin only; redirects are rejected. `source_grade` describes the collector's provenance grade when supplied. Newer collectors add `turns`, `sessions`, `turnsSource`, `provenance` and `coverage` per window; older ones omit them (treated as unverified).
@@ -231,7 +249,7 @@ Collector-backed `submit_verified` / `submit --source otel|auto` / `watch_tokenp
 - **MCP safety rails.** The `enroll` tool refuses to re-bind a device that is already enrolled (re-enroll from the CLI), and `submit_verified` requires `confirm: true` to publish (not needed with `dry_run`). `tokscale_developer_profile` returns workspace counts only, never workspace or project names.
 - **Token-only persistence and submission.** Local-log adapters read usage metadata only. The optional proxy necessarily handles provider-bound request and response bytes in memory, but never persists their content; it writes only token counts, model/backend metadata, and timestamps. Only token telemetry is submitted to SigRank SignalAF.
 - **Local by default.** `tokenpull` reads only the selected or detected adapter paths on your device (e.g. `~/.claude/projects` for Claude, `~/.codex` for Codex, plus additional paths for Amp, Devin, Gemini, Goose, and other supported platforms). Numbers stay on your machine unless you explicitly submit with a codename.
-- **Background tooling excluded.** Memory plugins, observers, summarizers (e.g. `claude-mem`, `mem0`, `observer-sessions`) are filtered from both Claude and Codex reads. `subagents/` are kept — they represent real operator work.
+- **Background tooling excluded.** Memory plugins, observers, summarizers (e.g. `claude-mem`, `mem0`, `observer-sessions`) are filtered from both Claude and Codex reads. `subagents/` are kept — they represent real operator work. Claude sessions started by a usage plugin only to read rate limits (agent `probe`, the single prompt "ok", not typed in a terminal) are left out too, and the number skipped is reported.
 - **Board reads are anonymous.** No account needed to browse, compare, or watch.
 - **Ranked submissions are signed, not trusted.** `sigrank submit` requires a one-time `enroll` (device-bound ed25519 key — the private key never leaves your machine). Verify what's sent with `sigrank submit --dry-run`: the payload is four token counts, ratios, and a signature.
 
@@ -245,6 +263,7 @@ Collector-backed `submit_verified` / `submit --source otel|auto` / `watch_tokenp
 | `SIGRANK_DEVICE_LABEL`  | `sigrank <version> · <platform>` | Optional device label sent at enroll |
 | `SIGRANK_FETCH_TIMEOUT` | `10000`                | Board API fetch timeout (ms) |
 | `SIGRANK_DEVIN_TIMEOUT_MS` | `300000`            | How long to wait for the Devin `sessions.db` read (ms). A timeout fails the Devin read loudly and blocks the combined (multi) submission instead of dropping Devin |
+| `SIGRANK_CLAUDE_DIRS`   | unset                  | Comma-separated Claude config folders to combine, each optionally `label=folder`. Overrides `~/.sigrank-mcp/claude-sources.json` |
 | `SIGRANK_NO_UPDATE_CHECK` | unset                | Set to `1` to turn off the "update available" check (the only network call the CLI/TUI makes on start besides the board). `NO_UPDATE_NOTIFIER` and `CI` also disable it. The result is cached ~24h in `~/.sigrank-mcp/update-check.json` |
 
 ---
