@@ -28,6 +28,16 @@ CI also runs (in addition to the above + cross-repo contract + pack-check):
 - **Dependency audit** — `npm audit` fails on high/critical advisories (moderate
   is reported only). If your PR bumps a dep with a high/critical advisory, CI blocks.
 
+## Benchmarks
+
+```bash
+npm run bench          # vitest benchmarks in bench/
+```
+
+The CodSpeed workflow runs them on every pull request and on `main`, and posts
+a report when a change makes a benchmark slower or faster. The scan benchmarks
+read a generated transcripts folder in the OS temp dir, never `~/.claude`.
+
 ## Invariants — do not break
 
 - **Token-only.** No message content is ever read, logged, or transmitted.
