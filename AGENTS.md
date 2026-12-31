@@ -8,6 +8,7 @@
 | Signing tests | `node --test __tests__/sign.test.mjs` |
 | Run CLI locally | `node index.mjs` (TUI if TTY, MCP server if piped) |
 | Install deps | `npm install` |
+| Benchmarks | `npm run bench` (vitest, `bench/`; CodSpeed runs them in CI) |
 
 **Bun (faster alternative):** All commands work with Bun (~10-30x faster):
 
